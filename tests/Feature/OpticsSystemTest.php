@@ -189,18 +189,38 @@ class OpticsSystemTest extends TestCase
 
         $response->assertOk()
             ->assertJsonPath('success', true)
+            ->assertJsonPath('data.period', 'daily')
             ->assertJsonStructure([
                 'data' => [
+                    'period',
+                    'period_label',
+                    'period_sales',
+                    'period_orders_count',
                     'today_sales',
                     'today_orders_count',
                     'month_sales',
+                    'year_sales',
                     'total_balance_due',
                     'pending_lab_count',
                     'ready_for_pickup_count',
                     'low_stock_count',
+                    'chart_title',
                     'chart_sales',
                     'pipeline',
                 ],
             ]);
+
+        // Uji filter bulanan dan tahunan dengan parameter period & date
+        $this->withToken($this->token)
+            ->getJson('/api/dashboard/stats?period=monthly&date=' . now()->toDateString())
+            ->assertOk()
+            ->assertJsonPath('data.period', 'monthly')
+            ->assertJsonCount(6, 'data.chart_sales');
+
+        $this->withToken($this->token)
+            ->getJson('/api/dashboard/stats?period=yearly&date=' . now()->toDateString())
+            ->assertOk()
+            ->assertJsonPath('data.period', 'yearly')
+            ->assertJsonCount(12, 'data.chart_sales');
     }
 }
