@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class PosController extends Controller
@@ -27,10 +28,14 @@ class PosController extends Controller
 
         if ($request->filled('search')) {
             $search = $request->search;
-            $query->where(function ($q) use ($search) {
+            $hasOrderAddress = Schema::hasColumn('orders', 'customer_address');
+            $query->where(function ($q) use ($search, $hasOrderAddress) {
                 $q->where('invoice_number', 'like', "%{$search}%")
                     ->orWhere('customer_name', 'like', "%{$search}%")
                     ->orWhere('customer_phone', 'like', "%{$search}%");
+                if ($hasOrderAddress) {
+                    $q->orWhere('customer_address', 'like', "%{$search}%");
+                }
             });
         }
 
@@ -78,6 +83,7 @@ class PosController extends Controller
             'customer_id' => ['nullable', 'exists:customers,id'],
             'customer_name' => ['required', 'string', 'max:150'],
             'customer_phone' => ['nullable', 'string', 'max:30'],
+            'customer_address' => ['nullable', 'string', 'max:500'],
             'delivery_date' => ['nullable', 'date'],
 
             // Items
@@ -124,6 +130,7 @@ class PosController extends Controller
                     'customer_code' => 'CUST-' . strtoupper(Str::random(6)),
                     'name' => $validated['customer_name'],
                     'phone' => $validated['customer_phone'] ?? null,
+                    'address' => $validated['customer_address'] ?? null,
                 ]);
                 $customerId = $customer->id;
             }
@@ -168,7 +175,7 @@ class PosController extends Controller
             $orderStatus = $hasPrescription ? 'pending_lab' : 'completed';
 
             // 3. Simpan Header Order
-            $order = Order::create([
+            $orderPayload = [
                 'invoice_number' => $invoiceNumber,
                 'customer_id' => $customerId,
                 'customer_name' => $validated['customer_name'],
@@ -189,7 +196,11 @@ class PosController extends Controller
                 'payment_status' => $paymentStatus,
                 'order_status' => $orderStatus,
                 'notes' => $validated['notes'] ?? null,
-            ]);
+            ];
+            if (Schema::hasColumn('orders', 'customer_address')) {
+                $orderPayload['customer_address'] = $validated['customer_address'] ?? null;
+            }
+            $order = Order::create($orderPayload);
 
             // 4. Simpan Order Items & Potong Stok Otomatis (OUT)
             foreach ($validated['items'] as $itemData) {

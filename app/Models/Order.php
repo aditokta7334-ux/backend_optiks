@@ -14,6 +14,7 @@ class Order extends Model
         'customer_id',
         'customer_name',
         'customer_phone',
+        'customer_address',
         'user_id',
         'order_date',
         'delivery_date',
