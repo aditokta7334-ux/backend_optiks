@@ -251,4 +251,91 @@ class InventoryController extends Controller
             ]);
         });
     }
+
+    /**
+     * Edit header transaksi Penerimaan Barang Masuk (IN).
+     */
+    public function updateGoodsReceipt(Request $request, int $id): JsonResponse
+    {
+        $receipt = GoodsReceipt::findOrFail($id);
+        $validated = $request->validate([
+            'supplier_id' => ['required', 'exists:suppliers,id'],
+            'receipt_date' => ['nullable', 'date'],
+            'reference_invoice' => ['nullable', 'string', 'max:60'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $receipt->update([
+            'supplier_id' => $validated['supplier_id'],
+            'receipt_date' => ! empty($validated['receipt_date']) ? $validated['receipt_date'] : $receipt->receipt_date,
+            'reference_invoice' => $validated['reference_invoice'] ?? null,
+            'notes' => $validated['notes'] ?? null,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Penerimaan barang {$receipt->receipt_number} berhasil diperbarui.",
+            'data' => $receipt->fresh(['supplier', 'items.product']),
+        ]);
+    }
+
+    /**
+     * Hapus transaksi Penerimaan Barang Masuk (IN) & kurangi kembali stok yang masuk.
+     */
+    public function destroyGoodsReceipt(int $id): JsonResponse
+    {
+        $receipt = GoodsReceipt::with('items')->findOrFail($id);
+
+        return DB::transaction(function () use ($receipt) {
+            foreach ($receipt->items as $item) {
+                $product = Product::lockForUpdate()->find($item->product_id);
+                if ($product) {
+                    $newStock = max(0, $product->current_stock - $item->qty);
+                    $product->update(['current_stock' => $newStock]);
+
+                    StockMutation::create([
+                        'product_id' => $product->id,
+                        'mutation_date' => now(),
+                        'mutation_type' => 'OUT_ADJUSTMENT',
+                        'reference_type' => GoodsReceipt::class,
+                        'reference_id' => $receipt->id,
+                        'qty_in' => 0,
+                        'qty_out' => $item->qty,
+                        'balance_stock' => $newStock,
+                        'notes' => "Pembatalan/Hapus Barang Masuk {$receipt->receipt_number}",
+                    ]);
+                }
+            }
+
+            $number = $receipt->receipt_number;
+            $receipt->delete();
+
+            return response()->json([
+                'success' => true,
+                'message' => "Penerimaan barang {$number} berhasil dihapus dan stok disesuaikan.",
+            ]);
+        });
+    }
+
+    /**
+     * Hapus Draft Stock Opname (STO).
+     */
+    public function destroyStockOpname(int $id): JsonResponse
+    {
+        $opname = StockOpname::findOrFail($id);
+        if ($opname->status === 'approved') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Stock opname yang sudah disetujui tidak dapat dihapus.',
+            ], 422);
+        }
+
+        $number = $opname->opname_number;
+        $opname->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => "Draft Stock Opname {$number} berhasil dihapus.",
+        ]);
+    }
 }

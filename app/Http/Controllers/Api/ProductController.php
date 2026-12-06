@@ -7,6 +7,8 @@ use App\Models\Product;
 use App\Models\StockMutation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class ProductController extends Controller
@@ -65,14 +67,75 @@ class ProductController extends Controller
             'current_stock' => ['nullable', 'integer', 'min:0'],
             'min_stock_alert' => ['nullable', 'integer', 'min:0'],
             'item_type' => ['nullable', 'string', 'max:30'],
+            'lens_sph' => ['nullable', 'string', 'max:20'],
+            'lens_cyl' => ['nullable', 'string', 'max:20'],
+            'lens_add' => ['nullable', 'string', 'max:20'],
             'description' => ['nullable', 'string'],
         ]);
+
+        $hasLensCols = Schema::hasColumn('products', 'lens_sph');
+        if (! $hasLensCols) {
+            unset($validated['lens_sph'], $validated['lens_cyl'], $validated['lens_add']);
+        }
+
+        $initialStock = (int) ($validated['current_stock'] ?? 0);
+        $trimmedName = trim($validated['name']);
+        $validated['name'] = $trimmedName;
+
+        // Jika nama + kategori sudah ada pada produk aktif, otomatis tambah qty stoknya
+        $existing = Product::where('is_active', true)
+            ->where('category_id', $validated['category_id'])
+            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($trimmedName)])
+            ->first();
+
+        if ($existing) {
+            return DB::transaction(function () use ($existing, $validated, $initialStock, $hasLensCols) {
+                $product = Product::lockForUpdate()->findOrFail($existing->id);
+                $newStock = $product->current_stock + $initialStock;
+
+                $updateData = [
+                    'current_stock' => $newStock,
+                    'cost_price' => $validated['cost_price'],
+                    'selling_price' => $validated['selling_price'],
+                ];
+                if ($hasLensCols && ($validated['item_type'] ?? $product->item_type) === 'lens') {
+                    if (array_key_exists('lens_sph', $validated)) {
+                        $updateData['lens_sph'] = $validated['lens_sph'];
+                    }
+                    if (array_key_exists('lens_cyl', $validated)) {
+                        $updateData['lens_cyl'] = $validated['lens_cyl'];
+                    }
+                    if (array_key_exists('lens_add', $validated)) {
+                        $updateData['lens_add'] = $validated['lens_add'];
+                    }
+                }
+                $product->update($updateData);
+
+                if ($initialStock > 0) {
+                    StockMutation::create([
+                        'product_id' => $product->id,
+                        'mutation_date' => now(),
+                        'mutation_type' => 'IN_PURCHASE',
+                        'qty_in' => $initialStock,
+                        'qty_out' => 0,
+                        'balance_stock' => $newStock,
+                        'notes' => 'Penambahan stok otomatis (nama & kategori produk sudah ada)',
+                    ]);
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'updated_existing' => true,
+                    'message' => "Produk \"{$product->name}\" sudah ada. Stok ditambah +{$initialStock} (Total: {$newStock}).",
+                    'data' => $product->load(['category', 'unit']),
+                ]);
+            });
+        }
 
         if (empty($validated['sku'])) {
             $validated['sku'] = 'PRD-' . strtoupper(Str::random(8));
         }
 
-        $initialStock = $validated['current_stock'] ?? 0;
         $product = Product::create($validated);
 
         if ($initialStock > 0) {
@@ -89,6 +152,7 @@ class ProductController extends Controller
 
         return response()->json([
             'success' => true,
+            'updated_existing' => false,
             'message' => 'Produk berhasil ditambahkan.',
             'data' => $product->load(['category', 'unit']),
         ], 201);
@@ -119,18 +183,46 @@ class ProductController extends Controller
         $validated = $request->validate([
             'category_id' => ['required', 'exists:categories,id'],
             'unit_id' => ['nullable', 'exists:units,id'],
-            'sku' => ['required', 'string', 'max:50', 'unique:products,sku,' . $product->id],
+            'sku' => ['nullable', 'string', 'max:50', 'unique:products,sku,' . $product->id],
             'barcode' => ['nullable', 'string', 'max:60'],
             'name' => ['required', 'string', 'max:200'],
             'brand' => ['nullable', 'string', 'max:100'],
             'cost_price' => ['required', 'numeric', 'min:0'],
             'selling_price' => ['required', 'numeric', 'min:0'],
+            'current_stock' => ['nullable', 'integer', 'min:0'],
             'min_stock_alert' => ['nullable', 'integer', 'min:0'],
             'item_type' => ['nullable', 'string', 'max:30'],
+            'lens_sph' => ['nullable', 'string', 'max:20'],
+            'lens_cyl' => ['nullable', 'string', 'max:20'],
+            'lens_add' => ['nullable', 'string', 'max:20'],
             'description' => ['nullable', 'string'],
         ]);
 
+        if (empty($validated['sku'])) {
+            $validated['sku'] = $product->sku;
+        }
+        if (! Schema::hasColumn('products', 'lens_sph')) {
+            unset($validated['lens_sph'], $validated['lens_cyl'], $validated['lens_add']);
+        }
+
+        $oldStock = $product->current_stock;
         $product->update($validated);
+
+        if (array_key_exists('current_stock', $validated) && $validated['current_stock'] !== null) {
+            $newStock = (int) $validated['current_stock'];
+            $diff = $newStock - $oldStock;
+            if ($diff !== 0) {
+                StockMutation::create([
+                    'product_id' => $product->id,
+                    'mutation_date' => now(),
+                    'mutation_type' => $diff > 0 ? 'IN_ADJUSTMENT' : 'OUT_ADJUSTMENT',
+                    'qty_in' => $diff > 0 ? $diff : 0,
+                    'qty_out' => $diff < 0 ? abs($diff) : 0,
+                    'balance_stock' => $newStock,
+                    'notes' => 'Penyesuaian stok via Edit Master Produk',
+                ]);
+            }
+        }
 
         return response()->json([
             'success' => true,

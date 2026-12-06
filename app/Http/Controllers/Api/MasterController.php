@@ -54,6 +54,47 @@ class MasterController extends Controller
     }
 
     /**
+     * Edit Supplier / Distributor.
+     */
+    public function updateSupplier(Request $request, int $id): JsonResponse
+    {
+        $supplier = Supplier::findOrFail($id);
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'code' => ['nullable', 'string', 'max:30', 'unique:suppliers,code,' . $supplier->id],
+            'contact_person' => ['nullable', 'string', 'max:100'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'address' => ['nullable', 'string'],
+        ]);
+
+        if (empty($validated['code'])) {
+            $validated['code'] = $supplier->code;
+        }
+
+        $supplier->update($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data supplier berhasil diperbarui.',
+            'data' => $supplier,
+        ]);
+    }
+
+    /**
+     * Hapus Supplier / Distributor.
+     */
+    public function destroySupplier(int $id): JsonResponse
+    {
+        $supplier = Supplier::findOrFail($id);
+        $supplier->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Supplier berhasil dihapus.',
+        ]);
+    }
+
+    /**
      * Tambah Kategori Produk Baru.
      */
     public function storeCategory(Request $request): JsonResponse
@@ -75,6 +116,53 @@ class MasterController extends Controller
             'message' => 'Kategori baru berhasil ditambahkan.',
             'data' => $category,
         ], 201);
+    }
+
+    /**
+     * Edit Kategori Produk.
+     */
+    public function updateCategory(Request $request, int $id): JsonResponse
+    {
+        $category = Category::findOrFail($id);
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'code' => ['nullable', 'string', 'max:30', 'unique:categories,code,' . $category->id],
+            'default_unit' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        if (empty($validated['code'])) {
+            $validated['code'] = $category->code;
+        }
+
+        $category->update($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Kategori berhasil diperbarui.',
+            'data' => $category->loadCount('products'),
+        ]);
+    }
+
+    /**
+     * Hapus Kategori Produk (jika tidak dipakai produk aktif).
+     */
+    public function destroyCategory(int $id): JsonResponse
+    {
+        $category = Category::findOrFail($id);
+        $activeProductsCount = $category->products()->where('is_active', true)->count();
+        if ($activeProductsCount > 0) {
+            return response()->json([
+                'success' => false,
+                'message' => "Kategori \"{$category->name}\" masih digunakan oleh {$activeProductsCount} produk aktif.",
+            ], 422);
+        }
+
+        $category->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Kategori berhasil dihapus.',
+        ]);
     }
 
     /**

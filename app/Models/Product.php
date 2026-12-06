@@ -20,6 +20,9 @@ class Product extends Model
         'current_stock',
         'min_stock_alert',
         'item_type',
+        'lens_sph',
+        'lens_cyl',
+        'lens_add',
         'description',
         'is_active',
     ];

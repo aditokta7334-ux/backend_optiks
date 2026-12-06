@@ -109,11 +109,13 @@ class PosController extends Controller
             'prescription.right_axis' => ['nullable', 'string', 'max:20'],
             'prescription.right_va' => ['nullable', 'string', 'max:20'],
             'prescription.right_pd' => ['nullable', 'string', 'max:20'],
+            'prescription.right_pd_near' => ['nullable', 'string', 'max:20'],
             'prescription.left_sph' => ['nullable', 'string', 'max:20'],
             'prescription.left_cyl' => ['nullable', 'string', 'max:20'],
             'prescription.left_axis' => ['nullable', 'string', 'max:20'],
             'prescription.left_va' => ['nullable', 'string', 'max:20'],
             'prescription.left_pd' => ['nullable', 'string', 'max:20'],
+            'prescription.left_pd_near' => ['nullable', 'string', 'max:20'],
             'prescription.add_right' => ['nullable', 'string', 'max:20'],
             'prescription.add_left' => ['nullable', 'string', 'max:20'],
             'prescription.ipd' => ['nullable', 'string', 'max:20'],
@@ -245,7 +247,7 @@ class PosController extends Controller
             // 5. Simpan Resep Visus Jika Ada
             if ($hasPrescription && ! empty($validated['prescription'])) {
                 $p = $validated['prescription'];
-                OrderPrescription::create([
+                $prescPayload = [
                     'order_id' => $order->id,
                     'right_sph' => $p['right_sph'] ?? '-',
                     'right_cyl' => $p['right_cyl'] ?? '0.00',
@@ -263,7 +265,12 @@ class PosController extends Controller
                     'frame_details' => $p['frame_details'] ?? null,
                     'lens_details' => $p['lens_details'] ?? null,
                     'notes' => $p['notes'] ?? null,
-                ]);
+                ];
+                if (Schema::hasColumn('order_prescriptions', 'right_pd_near')) {
+                    $prescPayload['right_pd_near'] = $p['right_pd_near'] ?? '-';
+                    $prescPayload['left_pd_near'] = $p['left_pd_near'] ?? '-';
+                }
+                OrderPrescription::create($prescPayload);
             }
 
             return response()->json([
@@ -321,5 +328,177 @@ class PosController extends Controller
             'message' => "Status pesanan diubah menjadi {$validated['order_status']}.",
             'data' => $order,
         ]);
+    }
+
+    /**
+     * Edit Transaksi POS (koreksi salah input data pelanggan, pembayaran, atau resep visus).
+     */
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $order = Order::with(['prescription', 'customer'])->findOrFail($id);
+
+        $validated = $request->validate([
+            'customer_name' => ['required', 'string', 'max:150'],
+            'customer_phone' => ['nullable', 'string', 'max:30'],
+            'customer_address' => ['nullable', 'string', 'max:500'],
+            'delivery_date' => ['nullable', 'date'],
+            'discount_type' => ['nullable', 'in:percentage,nominal'],
+            'discount_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'advance_payment' => ['nullable', 'numeric', 'min:0'],
+            'payment_method' => ['nullable', 'string', 'max:30'],
+            'order_status' => ['nullable', 'in:pending_lab,in_process,ready_for_pickup,completed,cancelled'],
+            'notes' => ['nullable', 'string'],
+            'prescription' => ['nullable', 'array'],
+            'prescription.right_sph' => ['nullable', 'string', 'max:20'],
+            'prescription.right_cyl' => ['nullable', 'string', 'max:20'],
+            'prescription.right_axis' => ['nullable', 'string', 'max:20'],
+            'prescription.right_pd' => ['nullable', 'string', 'max:20'],
+            'prescription.right_pd_near' => ['nullable', 'string', 'max:20'],
+            'prescription.left_sph' => ['nullable', 'string', 'max:20'],
+            'prescription.left_cyl' => ['nullable', 'string', 'max:20'],
+            'prescription.left_axis' => ['nullable', 'string', 'max:20'],
+            'prescription.left_pd' => ['nullable', 'string', 'max:20'],
+            'prescription.left_pd_near' => ['nullable', 'string', 'max:20'],
+            'prescription.add_right' => ['nullable', 'string', 'max:20'],
+            'prescription.add_left' => ['nullable', 'string', 'max:20'],
+            'prescription.frame_details' => ['nullable', 'string', 'max:200'],
+            'prescription.lens_details' => ['nullable', 'string', 'max:250'],
+        ]);
+
+        return DB::transaction(function () use ($order, $validated) {
+            $subtotal = (float) $order->subtotal;
+            $discountType = $validated['discount_type'] ?? $order->discount_type;
+            $discountRate = array_key_exists('discount_rate', $validated)
+                ? (float) ($validated['discount_rate'] ?? 0)
+                : (float) $order->discount_rate;
+            $discountAmount = array_key_exists('discount_amount', $validated)
+                ? (float) ($validated['discount_amount'] ?? 0)
+                : (float) $order->discount_amount;
+
+            if ($discountType === 'percentage') {
+                $discountAmount = $discountRate > 0 ? round(($subtotal * $discountRate) / 100, 2) : 0;
+            } else {
+                $discountRate = 0;
+                $discountAmount = min($discountAmount, $subtotal);
+            }
+
+            $netTotal = max(0, $subtotal - $discountAmount);
+            $advance = array_key_exists('advance_payment', $validated)
+                ? (float) ($validated['advance_payment'] ?? 0)
+                : (float) $order->advance_payment;
+            $balanceDue = max(0, $netTotal - $advance);
+
+            $paymentStatus = 'unpaid';
+            if ($balanceDue <= 0) {
+                $paymentStatus = 'paid';
+                $balanceDue = 0;
+            } elseif ($advance > 0) {
+                $paymentStatus = 'partial_dp';
+            }
+
+            $orderUpdate = [
+                'customer_name' => $validated['customer_name'],
+                'customer_phone' => $validated['customer_phone'] ?? null,
+                'delivery_date' => ! empty($validated['delivery_date'])
+                    ? Carbon::parse($validated['delivery_date'])
+                    : $order->delivery_date,
+                'discount_type' => $discountType,
+                'discount_rate' => $discountRate,
+                'discount_amount' => $discountAmount,
+                'net_total' => $netTotal,
+                'advance_payment' => $advance,
+                'payment_method' => $validated['payment_method'] ?? $order->payment_method,
+                'balance_due' => $balanceDue,
+                'payment_status' => $paymentStatus,
+                'order_status' => $validated['order_status'] ?? $order->order_status,
+                'notes' => $validated['notes'] ?? $order->notes,
+            ];
+            if (Schema::hasColumn('orders', 'customer_address')) {
+                $orderUpdate['customer_address'] = $validated['customer_address'] ?? null;
+            }
+            $order->update($orderUpdate);
+
+            if ($order->customer) {
+                $order->customer->update([
+                    'name' => $validated['customer_name'],
+                    'phone' => $validated['customer_phone'] ?? $order->customer->phone,
+                    'address' => $validated['customer_address'] ?? $order->customer->address,
+                ]);
+            }
+
+            if (! empty($validated['prescription'])) {
+                $p = $validated['prescription'];
+                $prescUpdate = [
+                    'right_sph' => $p['right_sph'] ?? ($order->prescription->right_sph ?? '-'),
+                    'right_cyl' => $p['right_cyl'] ?? ($order->prescription->right_cyl ?? 'PLANO'),
+                    'right_axis' => $p['right_axis'] ?? ($order->prescription->right_axis ?? '-'),
+                    'right_pd' => $p['right_pd'] ?? ($order->prescription->right_pd ?? '-'),
+                    'left_sph' => $p['left_sph'] ?? ($order->prescription->left_sph ?? '-'),
+                    'left_cyl' => $p['left_cyl'] ?? ($order->prescription->left_cyl ?? 'PLANO'),
+                    'left_axis' => $p['left_axis'] ?? ($order->prescription->left_axis ?? '-'),
+                    'left_pd' => $p['left_pd'] ?? ($order->prescription->left_pd ?? '-'),
+                    'add_right' => $p['add_right'] ?? ($order->prescription->add_right ?? 'PLANO'),
+                    'add_left' => $p['add_left'] ?? ($order->prescription->add_left ?? 'PLANO'),
+                    'frame_details' => $p['frame_details'] ?? ($order->prescription->frame_details ?? null),
+                    'lens_details' => $p['lens_details'] ?? ($order->prescription->lens_details ?? null),
+                ];
+                if (Schema::hasColumn('order_prescriptions', 'right_pd_near')) {
+                    $prescUpdate['right_pd_near'] = $p['right_pd_near'] ?? ($order->prescription->right_pd_near ?? '-');
+                    $prescUpdate['left_pd_near'] = $p['left_pd_near'] ?? ($order->prescription->left_pd_near ?? '-');
+                }
+                if ($order->prescription) {
+                    $order->prescription->update($prescUpdate);
+                } else {
+                    $order->prescription()->create($prescUpdate);
+                }
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => "Transaksi {$order->invoice_number} berhasil diperbarui.",
+                'data' => $order->fresh(['customer', 'cashier', 'items.product', 'prescription']),
+            ]);
+        });
+    }
+
+    /**
+     * Hapus Transaksi POS (otomatis mengembalikan stok produk yang sebelumnya terpotong).
+     */
+    public function destroy(int $id): JsonResponse
+    {
+        $order = Order::with('items')->findOrFail($id);
+
+        return DB::transaction(function () use ($order) {
+            foreach ($order->items as $item) {
+                if ($item->product_id) {
+                    $product = Product::lockForUpdate()->find($item->product_id);
+                    if ($product) {
+                        $newStock = $product->current_stock + $item->qty;
+                        $product->update(['current_stock' => $newStock]);
+
+                        StockMutation::create([
+                            'product_id' => $product->id,
+                            'mutation_date' => now(),
+                            'mutation_type' => 'IN_ADJUSTMENT',
+                            'reference_type' => Order::class,
+                            'reference_id' => $order->id,
+                            'qty_in' => $item->qty,
+                            'qty_out' => 0,
+                            'balance_stock' => $newStock,
+                            'notes' => "Pengembalian stok (hapus nota {$order->invoice_number})",
+                        ]);
+                    }
+                }
+            }
+
+            $invoiceNumber = $order->invoice_number;
+            $order->delete();
+
+            return response()->json([
+                'success' => true,
+                'message' => "Transaksi {$invoiceNumber} berhasil dihapus dan stok telah dikembalikan.",
+            ]);
+        });
     }
 }
