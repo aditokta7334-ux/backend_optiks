@@ -84,6 +84,8 @@ class PosController extends Controller
             'customer_name' => ['required', 'string', 'max:150'],
             'customer_phone' => ['nullable', 'string', 'max:30'],
             'customer_address' => ['nullable', 'string', 'max:500'],
+            'medical_notes' => ['nullable', 'string', 'max:500'],
+            'customer_points' => ['nullable', 'integer', 'min:0'],
             'delivery_date' => ['nullable', 'date'],
 
             // Items
@@ -104,6 +106,7 @@ class PosController extends Controller
             // Resep Visus (Opsional, jika transaksi kacamata/lensa)
             'has_prescription' => ['nullable', 'boolean'],
             'prescription' => ['nullable', 'array'],
+            'prescription.visus_mode' => ['nullable', 'in:administrator,front_liner'],
             'prescription.right_sph' => ['nullable', 'string', 'max:20'],
             'prescription.right_cyl' => ['nullable', 'string', 'max:20'],
             'prescription.right_axis' => ['nullable', 'string', 'max:20'],
@@ -128,12 +131,17 @@ class PosController extends Controller
             // 1. Dapatkan atau Buat Pasien / Customer
             $customerId = $validated['customer_id'] ?? null;
             if (! $customerId) {
-                $customer = Customer::create([
+                $customerPayload = [
                     'customer_code' => 'CUST-' . strtoupper(Str::random(6)),
                     'name' => $validated['customer_name'],
                     'phone' => $validated['customer_phone'] ?? null,
                     'address' => $validated['customer_address'] ?? null,
-                ]);
+                    'medical_notes' => $validated['medical_notes'] ?? null,
+                ];
+                if (Schema::hasColumn('customers', 'points')) {
+                    $customerPayload['points'] = (int) ($validated['customer_points'] ?? 0);
+                }
+                $customer = Customer::create($customerPayload);
                 $customerId = $customer->id;
             }
 
@@ -202,6 +210,12 @@ class PosController extends Controller
             if (Schema::hasColumn('orders', 'customer_address')) {
                 $orderPayload['customer_address'] = $validated['customer_address'] ?? null;
             }
+            if (Schema::hasColumn('orders', 'medical_notes')) {
+                $orderPayload['medical_notes'] = $validated['medical_notes'] ?? null;
+            }
+            if (Schema::hasColumn('orders', 'customer_points')) {
+                $orderPayload['customer_points'] = (int) ($validated['customer_points'] ?? 0);
+            }
             $order = Order::create($orderPayload);
 
             // 4. Simpan Order Items & Potong Stok Otomatis (OUT)
@@ -269,6 +283,9 @@ class PosController extends Controller
                 if (Schema::hasColumn('order_prescriptions', 'right_pd_near')) {
                     $prescPayload['right_pd_near'] = $p['right_pd_near'] ?? '-';
                     $prescPayload['left_pd_near'] = $p['left_pd_near'] ?? '-';
+                }
+                if (Schema::hasColumn('order_prescriptions', 'visus_mode')) {
+                    $prescPayload['visus_mode'] = $p['visus_mode'] ?? 'administrator';
                 }
                 OrderPrescription::create($prescPayload);
             }
@@ -341,6 +358,8 @@ class PosController extends Controller
             'customer_name' => ['required', 'string', 'max:150'],
             'customer_phone' => ['nullable', 'string', 'max:30'],
             'customer_address' => ['nullable', 'string', 'max:500'],
+            'medical_notes' => ['nullable', 'string', 'max:500'],
+            'customer_points' => ['nullable', 'integer', 'min:0'],
             'delivery_date' => ['nullable', 'date'],
             'discount_type' => ['nullable', 'in:percentage,nominal'],
             'discount_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
@@ -350,6 +369,7 @@ class PosController extends Controller
             'order_status' => ['nullable', 'in:pending_lab,in_process,ready_for_pickup,completed,cancelled'],
             'notes' => ['nullable', 'string'],
             'prescription' => ['nullable', 'array'],
+            'prescription.visus_mode' => ['nullable', 'in:administrator,front_liner'],
             'prescription.right_sph' => ['nullable', 'string', 'max:20'],
             'prescription.right_cyl' => ['nullable', 'string', 'max:20'],
             'prescription.right_axis' => ['nullable', 'string', 'max:20'],
@@ -417,14 +437,25 @@ class PosController extends Controller
             if (Schema::hasColumn('orders', 'customer_address')) {
                 $orderUpdate['customer_address'] = $validated['customer_address'] ?? null;
             }
+            if (Schema::hasColumn('orders', 'medical_notes')) {
+                $orderUpdate['medical_notes'] = $validated['medical_notes'] ?? null;
+            }
+            if (Schema::hasColumn('orders', 'customer_points') && array_key_exists('customer_points', $validated)) {
+                $orderUpdate['customer_points'] = (int) ($validated['customer_points'] ?? 0);
+            }
             $order->update($orderUpdate);
 
             if ($order->customer) {
-                $order->customer->update([
+                $custUpdate = [
                     'name' => $validated['customer_name'],
                     'phone' => $validated['customer_phone'] ?? $order->customer->phone,
                     'address' => $validated['customer_address'] ?? $order->customer->address,
-                ]);
+                    'medical_notes' => $validated['medical_notes'] ?? $order->customer->medical_notes,
+                ];
+                if (Schema::hasColumn('customers', 'points') && array_key_exists('customer_points', $validated)) {
+                    $custUpdate['points'] = (int) ($validated['customer_points'] ?? 0);
+                }
+                $order->customer->update($custUpdate);
             }
 
             if (! empty($validated['prescription'])) {
@@ -446,6 +477,9 @@ class PosController extends Controller
                 if (Schema::hasColumn('order_prescriptions', 'right_pd_near')) {
                     $prescUpdate['right_pd_near'] = $p['right_pd_near'] ?? ($order->prescription->right_pd_near ?? '-');
                     $prescUpdate['left_pd_near'] = $p['left_pd_near'] ?? ($order->prescription->left_pd_near ?? '-');
+                }
+                if (Schema::hasColumn('order_prescriptions', 'visus_mode')) {
+                    $prescUpdate['visus_mode'] = $p['visus_mode'] ?? ($order->prescription->visus_mode ?? 'administrator');
                 }
                 if ($order->prescription) {
                     $order->prescription->update($prescUpdate);

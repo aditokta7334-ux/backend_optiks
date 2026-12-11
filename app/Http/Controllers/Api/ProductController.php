@@ -18,7 +18,10 @@ class ProductController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Product::with(['category', 'unit'])->where('is_active', true);
+        $relations = Schema::hasColumn('categories', 'parent_id')
+            ? ['category.parent', 'unit']
+            : ['category', 'unit'];
+        $query = Product::with($relations)->where('is_active', true);
 
         if ($request->filled('category_id')) {
             $query->where('category_id', $request->category_id);

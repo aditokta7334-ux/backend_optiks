@@ -9,6 +9,7 @@ class OrderPrescription extends Model
 {
     protected $fillable = [
         'order_id',
+        'visus_mode',
         'right_sph',
         'right_cyl',
         'right_axis',

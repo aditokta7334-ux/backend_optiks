@@ -8,6 +8,7 @@ use App\Models\Supplier;
 use App\Models\Unit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class MasterController extends Controller
@@ -17,10 +18,15 @@ class MasterController extends Controller
      */
     public function index(): JsonResponse
     {
+        $categoriesQuery = Category::withCount('products');
+        if (Schema::hasColumn('categories', 'parent_id')) {
+            $categoriesQuery->with('parent:id,name');
+        }
+
         return response()->json([
             'success' => true,
             'data' => [
-                'categories' => Category::withCount('products')->get(),
+                'categories' => $categoriesQuery->get(),
                 'units' => Unit::all(),
                 'suppliers' => Supplier::all(),
             ],
@@ -99,22 +105,34 @@ class MasterController extends Controller
      */
     public function storeCategory(Request $request): JsonResponse
     {
+        $hasParentCol = Schema::hasColumn('categories', 'parent_id');
         $validated = $request->validate([
+            'parent_id' => $hasParentCol ? ['nullable', 'exists:categories,id'] : ['nullable'],
             'name' => ['required', 'string', 'max:100'],
             'code' => ['nullable', 'string', 'max:30', 'unique:categories,code'],
             'default_unit' => ['nullable', 'string', 'max:30'],
         ]);
 
+        if (! $hasParentCol) {
+            unset($validated['parent_id']);
+        }
+
         if (empty($validated['code'])) {
-            $validated['code'] = strtoupper(Str::slug($validated['name'], '_'));
+            $baseCode = strtoupper(Str::slug($validated['name'], '_'));
+            $validated['code'] = Category::where('code', $baseCode)->exists()
+                ? $baseCode . '_' . strtoupper(Str::random(3))
+                : $baseCode;
         }
 
         $category = Category::create($validated);
+        if ($hasParentCol) {
+            $category->load('parent:id,name');
+        }
 
         return response()->json([
             'success' => true,
             'message' => 'Kategori baru berhasil ditambahkan.',
-            'data' => $category,
+            'data' => $category->loadCount('products'),
         ], 201);
     }
 
@@ -124,17 +142,28 @@ class MasterController extends Controller
     public function updateCategory(Request $request, int $id): JsonResponse
     {
         $category = Category::findOrFail($id);
+        $hasParentCol = Schema::hasColumn('categories', 'parent_id');
         $validated = $request->validate([
+            'parent_id' => $hasParentCol ? ['nullable', 'exists:categories,id'] : ['nullable'],
             'name' => ['required', 'string', 'max:100'],
             'code' => ['nullable', 'string', 'max:30', 'unique:categories,code,' . $category->id],
             'default_unit' => ['nullable', 'string', 'max:30'],
         ]);
+
+        if (! $hasParentCol) {
+            unset($validated['parent_id']);
+        } elseif (($validated['parent_id'] ?? null) == $category->id) {
+            $validated['parent_id'] = null;
+        }
 
         if (empty($validated['code'])) {
             $validated['code'] = $category->code;
         }
 
         $category->update($validated);
+        if ($hasParentCol) {
+            $category->load('parent:id,name');
+        }
 
         return response()->json([
             'success' => true,

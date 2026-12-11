@@ -14,6 +14,7 @@ class Customer extends Model
         'age',
         'address',
         'medical_notes',
+        'points',
     ];
 
     public function orders(): HasMany
