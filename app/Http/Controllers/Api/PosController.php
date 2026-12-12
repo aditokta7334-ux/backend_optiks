@@ -143,22 +143,61 @@ class PosController extends Controller
         ]);
 
         return DB::transaction(function () use ($validated, $request) {
-            // 1. Dapatkan atau Buat Pasien / Customer
+            // 1. Dapatkan atau Buat Pasien / Customer (pencocokan utama via No. HP)
             $customerId = $validated['customer_id'] ?? null;
-            if (! $customerId) {
+            $rawPhone = isset($validated['customer_phone']) ? trim($validated['customer_phone']) : null;
+            $normalizedPhone = $this->normalizePhone($rawPhone);
+            $earnedPoints = max(0, (int) ($validated['customer_points'] ?? 0));
+
+            $customer = $customerId ? Customer::find($customerId) : null;
+
+            if (! $customer && $normalizedPhone) {
+                $phoneCandidates = array_values(array_unique(array_filter([
+                    $rawPhone,
+                    $normalizedPhone,
+                    str_starts_with($normalizedPhone, '0') ? '62' . substr($normalizedPhone, 1) : null,
+                    str_starts_with($normalizedPhone, '0') ? '+62' . substr($normalizedPhone, 1) : null,
+                ])));
+
+                $customer = Customer::whereIn('phone', $phoneCandidates)->first();
+
+                if (! $customer) {
+                    $customer = Customer::whereNotNull('phone')
+                        ->get(['id', 'phone', 'address', 'medical_notes', 'points'])
+                        ->first(fn (Customer $c) => $this->normalizePhone($c->phone) === $normalizedPhone);
+                }
+            }
+
+            if ($customer) {
+                $updates = [];
+                if (empty($customer->address) && ! empty($validated['customer_address'])) {
+                    $updates['address'] = $validated['customer_address'];
+                }
+                if (empty($customer->medical_notes) && ! empty($validated['medical_notes'])) {
+                    $updates['medical_notes'] = $validated['medical_notes'];
+                }
+                if (! empty($updates)) {
+                    $customer->update($updates);
+                }
+            } else {
                 $customerPayload = [
                     'customer_code' => 'CUST-' . strtoupper(Str::random(6)),
                     'name' => $validated['customer_name'],
-                    'phone' => $validated['customer_phone'] ?? null,
+                    'phone' => $normalizedPhone ?? $rawPhone,
                     'address' => $validated['customer_address'] ?? null,
                     'medical_notes' => $validated['medical_notes'] ?? null,
                 ];
                 if (Schema::hasColumn('customers', 'points')) {
-                    $customerPayload['points'] = (int) ($validated['customer_points'] ?? 0);
+                    $customerPayload['points'] = 0;
                 }
                 $customer = Customer::create($customerPayload);
-                $customerId = $customer->id;
             }
+
+            if ($earnedPoints > 0 && Schema::hasColumn('customers', 'points')) {
+                $customer->increment('points', $earnedPoints);
+            }
+
+            $customerId = $customer->id;
 
             // 2. Hitung Nilai Finansial
             $subtotal = 0;
@@ -229,7 +268,7 @@ class PosController extends Controller
                 $orderPayload['medical_notes'] = $validated['medical_notes'] ?? null;
             }
             if (Schema::hasColumn('orders', 'customer_points')) {
-                $orderPayload['customer_points'] = (int) ($validated['customer_points'] ?? 0);
+                $orderPayload['customer_points'] = $earnedPoints;
             }
             if (Schema::hasColumn('orders', 'company_id')) {
                 $orderPayload['company_id'] = $validated['company_id'] ?? $request->user()?->company_id;
@@ -552,5 +591,27 @@ class PosController extends Controller
                 'message' => "Transaksi {$invoiceNumber} berhasil dihapus dan stok telah dikembalikan.",
             ]);
         });
+    }
+
+    /**
+     * Normalisasi nomor HP agar 08..., +628..., dan 628... cocok satu sama lain.
+     */
+    private function normalizePhone(?string $phone): ?string
+    {
+        if ($phone === null) {
+            return null;
+        }
+        $digits = preg_replace('/\D+/', '', trim($phone));
+        if ($digits === '' || $digits === null) {
+            return null;
+        }
+        if (str_starts_with($digits, '62')) {
+            return '0' . substr($digits, 2);
+        }
+        if (str_starts_with($digits, '8') && strlen($digits) >= 8) {
+            return '0' . $digits;
+        }
+
+        return $digits;
     }
 }

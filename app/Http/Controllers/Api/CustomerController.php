@@ -20,11 +20,20 @@ class CustomerController extends Controller
         }]);
 
         if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
+            $search = trim((string) $request->search);
+            $digits = preg_replace('/\D+/', '', $search);
+            $altPhone = $digits && str_starts_with($digits, '62') ? '0' . substr($digits, 2) : null;
+
+            $query->where(function ($q) use ($search, $digits, $altPhone) {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('phone', 'like', "%{$search}%")
                     ->orWhere('customer_code', 'like', "%{$search}%");
+                if ($digits && $digits !== $search) {
+                    $q->orWhere('phone', 'like', "%{$digits}%");
+                }
+                if ($altPhone) {
+                    $q->orWhere('phone', 'like', "%{$altPhone}%");
+                }
             });
         }
 
