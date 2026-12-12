@@ -25,12 +25,15 @@ Route::post('/register', [AuthController::class, 'register']);
 // Rute yang membutuhkan Bearer Token
 Route::middleware('api.token')->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
+    Route::put('/me/company', [AuthController::class, 'updateCompany']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
     // 1. Dashboard Monitoring & Analitik
     Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
 
     // 2. Master Data & Opsi Visus
+    Route::get('/companies', [MasterController::class, 'companies']);
+    Route::post('/companies', [MasterController::class, 'storeCompany']);
     Route::get('/master/all', [MasterController::class, 'index']);
     Route::post('/master/suppliers', [MasterController::class, 'storeSupplier']);
     Route::put('/master/suppliers/{id}', [MasterController::class, 'updateSupplier']);

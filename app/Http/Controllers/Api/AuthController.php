@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Company;
 use App\Models\User;
 use App\Models\UserToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 class AuthController extends Controller
 {
@@ -110,6 +112,39 @@ class AuthController extends Controller
     }
 
     /**
+     * Perbarui company aktif untuk user yang sedang login.
+     */
+    public function updateCompany(Request $request): JsonResponse
+    {
+        if (! Schema::hasTable('companies') || ! Schema::hasColumn('users', 'company_id')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tabel companies belum tersedia di database. Jalankan DDL/migrasi terlebih dahulu.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'company_id' => ['required', 'integer', 'exists:companies,id'],
+        ], [
+            'company_id.required' => 'Company wajib dipilih.',
+            'company_id.exists' => 'Company tidak ditemukan.',
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+        $user->update(['company_id' => $validated['company_id']]);
+        $user->load('company');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Company aktif berhasil diperbarui.',
+            'data' => [
+                'user' => $this->formatUser($user),
+            ],
+        ]);
+    }
+
+    /**
      * Logout dan hapus token yang sedang aktif.
      */
     public function logout(Request $request): JsonResponse
@@ -134,12 +169,29 @@ class AuthController extends Controller
      */
     private function formatUser(User $user): array
     {
+        $companyData = null;
+        $companyId = null;
+
+        if (Schema::hasTable('companies') && Schema::hasColumn('users', 'company_id')) {
+            $user->loadMissing('company');
+            $companyId = $user->company_id;
+            if ($user->company) {
+                $companyData = [
+                    'id' => $user->company->id,
+                    'name' => $user->company->name,
+                    'code' => $user->company->code,
+                ];
+            }
+        }
+
         return [
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
             'phone' => $user->phone,
             'role' => $user->role,
+            'company_id' => $companyId,
+            'company' => $companyData,
             'membership_tier' => $user->membership_tier,
             'prescription_od' => $user->prescription_od,
             'prescription_os' => $user->prescription_os,

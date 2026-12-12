@@ -18,6 +18,7 @@ class Order extends Model
         'medical_notes',
         'customer_points',
         'user_id',
+        'company_id',
         'order_date',
         'delivery_date',
         'subtotal',
@@ -55,6 +56,11 @@ class Order extends Model
     public function cashier(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
     }
 
     public function items(): HasMany

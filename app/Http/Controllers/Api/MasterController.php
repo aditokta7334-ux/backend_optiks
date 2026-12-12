@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Category;
+use App\Models\Company;
 use App\Models\Supplier;
 use App\Models\Unit;
 use Illuminate\Http\JsonResponse;
@@ -13,6 +14,69 @@ use Illuminate\Support\Str;
 
 class MasterController extends Controller
 {
+    /**
+     * Ambil daftar company aktif (May Way, Arjuna, dst).
+     */
+    public function companies(): JsonResponse
+    {
+        if (! Schema::hasTable('companies')) {
+            return response()->json([
+                'success' => true,
+                'data' => [],
+            ]);
+        }
+
+        $companies = Company::where('is_active', true)
+            ->orderBy('id')
+            ->get(['id', 'name', 'code', 'is_active']);
+
+        return response()->json([
+            'success' => true,
+            'data' => $companies,
+        ]);
+    }
+
+    /**
+     * Tambah company baru dari pengaturan user.
+     */
+    public function storeCompany(Request $request): JsonResponse
+    {
+        if (! Schema::hasTable('companies')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tabel companies belum tersedia di database. Jalankan DDL/migrasi terlebih dahulu.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:120', 'unique:companies,name'],
+            'code' => ['nullable', 'string', 'max:30', 'unique:companies,code'],
+        ], [
+            'name.required' => 'Nama company wajib diisi.',
+            'name.unique' => 'Nama company sudah terdaftar.',
+        ]);
+
+        $code = ! empty($validated['code'])
+            ? strtoupper(trim($validated['code']))
+            : strtoupper(Str::slug($validated['name'], ''));
+
+        if (Company::where('code', $code)->exists()) {
+            $code .= '_' . strtoupper(Str::random(3));
+        }
+
+        $company = Company::create([
+            'name' => trim($validated['name']),
+            'code' => substr($code, 0, 30),
+            'is_active' => true,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Company baru berhasil ditambahkan.',
+            'data' => $company,
+        ], 201);
+    }
+
     /**
      * Mengambil daftar master kategori, satuan, dan supplier.
      */

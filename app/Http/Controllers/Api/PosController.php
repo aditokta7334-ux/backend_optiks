@@ -23,8 +23,17 @@ class PosController extends Controller
      */
     public function orders(Request $request): JsonResponse
     {
-        $query = Order::with(['customer', 'cashier', 'items.product', 'prescription'])
+        $relations = ['customer', 'cashier', 'items.product', 'prescription'];
+        if (Schema::hasColumn('orders', 'company_id')) {
+            $relations[] = 'company';
+        }
+
+        $query = Order::with($relations)
             ->latest('order_date');
+
+        if ($request->filled('company_id') && Schema::hasColumn('orders', 'company_id')) {
+            $query->where('company_id', $request->integer('company_id'));
+        }
 
         if ($request->filled('search')) {
             $search = $request->search;
@@ -64,7 +73,12 @@ class PosController extends Controller
      */
     public function show(int $id): JsonResponse
     {
-        $order = Order::with(['customer', 'cashier', 'items.product.category', 'prescription'])
+        $relations = ['customer', 'cashier', 'items.product.category', 'prescription'];
+        if (Schema::hasColumn('orders', 'company_id')) {
+            $relations[] = 'company';
+        }
+
+        $order = Order::with($relations)
             ->findOrFail($id);
 
         return response()->json([
@@ -80,6 +94,7 @@ class PosController extends Controller
     {
         $validated = $request->validate([
             // Customer Info
+            'company_id' => ['nullable', 'integer'],
             'customer_id' => ['nullable', 'exists:customers,id'],
             'customer_name' => ['required', 'string', 'max:150'],
             'customer_phone' => ['nullable', 'string', 'max:30'],
@@ -215,6 +230,9 @@ class PosController extends Controller
             }
             if (Schema::hasColumn('orders', 'customer_points')) {
                 $orderPayload['customer_points'] = (int) ($validated['customer_points'] ?? 0);
+            }
+            if (Schema::hasColumn('orders', 'company_id')) {
+                $orderPayload['company_id'] = $validated['company_id'] ?? $request->user()?->company_id;
             }
             $order = Order::create($orderPayload);
 

@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Company;
 use App\Models\Order;
 use App\Models\Product;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
 
 class DashboardController extends Controller
 {
@@ -29,18 +31,35 @@ class DashboardController extends Controller
             $refDate = Carbon::today();
         }
 
+        $hasCompanyColumn = Schema::hasColumn('orders', 'company_id');
+        $companyId = $request->filled('company_id') && is_numeric($request->input('company_id'))
+            ? (int) $request->input('company_id')
+            : null;
+        $selectedCompany = ($companyId && Schema::hasTable('companies'))
+            ? Company::find($companyId)
+            : null;
+        $activeCompanyId = ($hasCompanyColumn && $companyId) ? $companyId : null;
+
+        $orderQuery = function () use ($activeCompanyId) {
+            $q = Order::query();
+            if ($activeCompanyId !== null) {
+                $q->where('company_id', $activeCompanyId);
+            }
+            return $q;
+        };
+
         // Hitung data untuk Harian, Bulanan, dan Tahunan terhadap tanggal acuan
-        $dayOrders = Order::whereDate('order_date', $refDate)->get();
+        $dayOrders = $orderQuery()->whereDate('order_date', $refDate)->get();
         $todaySales = (float) $dayOrders->sum('net_total');
         $todayOrdersCount = $dayOrders->count();
 
-        $monthOrders = Order::whereYear('order_date', $refDate->year)
+        $monthOrders = $orderQuery()->whereYear('order_date', $refDate->year)
             ->whereMonth('order_date', $refDate->month)
             ->get();
         $monthSales = (float) $monthOrders->sum('net_total');
         $monthOrdersCount = $monthOrders->count();
 
-        $yearOrders = Order::whereYear('order_date', $refDate->year)->get();
+        $yearOrders = $orderQuery()->whereYear('order_date', $refDate->year)->get();
         $yearSales = (float) $yearOrders->sum('net_total');
         $yearOrdersCount = $yearOrders->count();
 
@@ -57,10 +76,10 @@ class DashboardController extends Controller
 
             for ($m = 1; $m <= 12; $m++) {
                 $monthDate = Carbon::create($refDate->year, $m, 1);
-                $mTotal = Order::whereYear('order_date', $refDate->year)
+                $mTotal = $orderQuery()->whereYear('order_date', $refDate->year)
                     ->whereMonth('order_date', $m)
                     ->sum('net_total');
-                $mCount = Order::whereYear('order_date', $refDate->year)
+                $mCount = $orderQuery()->whereYear('order_date', $refDate->year)
                     ->whereMonth('order_date', $m)
                     ->count();
                 $chartSales[] = [
@@ -80,10 +99,10 @@ class DashboardController extends Controller
 
             for ($i = 5; $i >= 0; $i--) {
                 $monthDate = $refDate->copy()->startOfMonth()->subMonths($i);
-                $mTotal = Order::whereYear('order_date', $monthDate->year)
+                $mTotal = $orderQuery()->whereYear('order_date', $monthDate->year)
                     ->whereMonth('order_date', $monthDate->month)
                     ->sum('net_total');
-                $mCount = Order::whereYear('order_date', $monthDate->year)
+                $mCount = $orderQuery()->whereYear('order_date', $monthDate->year)
                     ->whereMonth('order_date', $monthDate->month)
                     ->count();
                 $chartSales[] = [
@@ -103,8 +122,8 @@ class DashboardController extends Controller
 
             for ($i = 6; $i >= 0; $i--) {
                 $date = $refDate->copy()->subDays($i);
-                $dayTotal = Order::whereDate('order_date', $date)->sum('net_total');
-                $dayCount = Order::whereDate('order_date', $date)->count();
+                $dayTotal = $orderQuery()->whereDate('order_date', $date)->sum('net_total');
+                $dayCount = $orderQuery()->whereDate('order_date', $date)->count();
                 $chartSales[] = [
                     'date' => $date->format('Y-m-d'),
                     'day_name' => $date->translatedFormat('D'),
@@ -122,27 +141,27 @@ class DashboardController extends Controller
             ->sum('balance_due');
 
         // Total seluruh piutang pelanggan aktif (semua periode)
-        $totalBalanceDue = (float) Order::where('payment_status', '!=', 'paid')
+        $totalBalanceDue = (float) $orderQuery()->where('payment_status', '!=', 'paid')
             ->where('balance_due', '>', 0)
             ->sum('balance_due');
 
         // Pipeline Status Order Kacamata pada periode terpilih
-        $pendingLabCount = Order::whereBetween('order_date', [$start, $end])
+        $pendingLabCount = $orderQuery()->whereBetween('order_date', [$start, $end])
             ->whereIn('order_status', ['pending_lab', 'in_process'])
             ->count();
-        $readyForPickupCount = Order::whereBetween('order_date', [$start, $end])
+        $readyForPickupCount = $orderQuery()->whereBetween('order_date', [$start, $end])
             ->where('order_status', 'ready_for_pickup')
             ->count();
 
         $pipeline = [
-            'pending_lab' => Order::whereBetween('order_date', [$start, $end])
+            'pending_lab' => $orderQuery()->whereBetween('order_date', [$start, $end])
                 ->where('order_status', 'pending_lab')
                 ->count(),
-            'in_process' => Order::whereBetween('order_date', [$start, $end])
+            'in_process' => $orderQuery()->whereBetween('order_date', [$start, $end])
                 ->where('order_status', 'in_process')
                 ->count(),
             'ready_for_pickup' => $readyForPickupCount,
-            'completed' => Order::whereBetween('order_date', [$start, $end])
+            'completed' => $orderQuery()->whereBetween('order_date', [$start, $end])
                 ->where('order_status', 'completed')
                 ->count(),
         ];
@@ -157,9 +176,16 @@ class DashboardController extends Controller
             ->where('is_active', true)
             ->count();
 
+        $companies = Schema::hasTable('companies')
+            ? Company::where('is_active', true)->orderBy('id')->get(['id', 'name', 'code'])
+            : collect();
+
         return response()->json([
             'success' => true,
             'data' => [
+                'company_id' => $selectedCompany?->id,
+                'company_name' => $selectedCompany?->name,
+                'companies' => $companies,
                 'period' => $period,
                 'period_label' => $periodLabel,
                 'reference_date' => $refDate->format('Y-m-d'),
