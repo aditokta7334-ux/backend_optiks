@@ -409,6 +409,13 @@ class PosController extends Controller
      */
     public function update(Request $request, int $id): JsonResponse
     {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun kasir tidak memiliki akses untuk mengubah transaksi.',
+            ], 403);
+        }
+
         $order = Order::with(['prescription', 'customer'])->findOrFail($id);
 
         $validated = $request->validate([
@@ -556,8 +563,15 @@ class PosController extends Controller
     /**
      * Hapus Transaksi POS (otomatis mengembalikan stok produk yang sebelumnya terpotong).
      */
-    public function destroy(int $id): JsonResponse
+    public function destroy(Request $request, int $id): JsonResponse
     {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun kasir tidak memiliki akses untuk menghapus transaksi.',
+            ], 403);
+        }
+
         $order = Order::with('items')->findOrFail($id);
 
         return DB::transaction(function () use ($order) {

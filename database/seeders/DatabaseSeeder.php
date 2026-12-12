@@ -62,6 +62,17 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
+        User::updateOrCreate(
+            ['email' => 'kasir@arjunamayway.id'],
+            [
+                'name' => 'Kasir Optik',
+                'phone' => '0812-0000-1111',
+                'password' => 'password123',
+                'role' => 'kasir',
+                'membership_tier' => 'VIP',
+            ]
+        );
+
         // Alias Lumina agar backward-compatible
         User::updateOrCreate(
             ['email' => 'admin@luminaoptics.id'],
