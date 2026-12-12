@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\Customer;
 use App\Models\Order;
 use App\Models\Product;
 use Illuminate\Http\JsonResponse;
@@ -180,12 +181,21 @@ class DashboardController extends Controller
             ? Company::where('is_active', true)->orderBy('id')->get(['id', 'name', 'code'])
             : collect();
 
+        $topPointCustomers = Schema::hasColumn('customers', 'points')
+            ? Customer::where('points', '>', 0)
+                ->orderByDesc('points')
+                ->orderByDesc('updated_at')
+                ->take(10)
+                ->get(['id', 'customer_code', 'name', 'phone', 'points'])
+            : collect();
+
         return response()->json([
             'success' => true,
             'data' => [
                 'company_id' => $selectedCompany?->id,
                 'company_name' => $selectedCompany?->name,
                 'companies' => $companies,
+                'top_point_customers' => $topPointCustomers,
                 'period' => $period,
                 'period_label' => $periodLabel,
                 'reference_date' => $refDate->format('Y-m-d'),
