@@ -11,6 +11,7 @@ class GoodsReceipt extends Model
     protected $fillable = [
         'receipt_number',
         'supplier_id',
+        'company_id',
         'receipt_date',
         'reference_invoice',
         'total_cost',
@@ -29,6 +30,11 @@ class GoodsReceipt extends Model
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class);
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
     }
 
     public function receiver(): BelongsTo

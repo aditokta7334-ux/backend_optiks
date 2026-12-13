@@ -17,6 +17,9 @@ class Order extends Model
         'customer_address',
         'medical_notes',
         'customer_points',
+        'customer_rating',
+        'rating_notes',
+        'checked_by',
         'user_id',
         'company_id',
         'order_date',
@@ -45,6 +48,7 @@ class Order extends Model
             'net_total' => 'decimal:2',
             'advance_payment' => 'decimal:2',
             'balance_due' => 'decimal:2',
+            'customer_rating' => 'integer',
         ];
     }
 

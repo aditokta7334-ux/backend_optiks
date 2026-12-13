@@ -23,7 +23,7 @@ class PosController extends Controller
      */
     public function orders(Request $request): JsonResponse
     {
-        $relations = ['customer', 'cashier', 'items.product', 'prescription'];
+        $relations = ['customer', 'cashier', 'items.product.category', 'prescription'];
         if (Schema::hasColumn('orders', 'company_id')) {
             $relations[] = 'company';
         }
@@ -33,6 +33,17 @@ class PosController extends Controller
 
         if ($request->filled('company_id') && Schema::hasColumn('orders', 'company_id')) {
             $query->where('company_id', $request->integer('company_id'));
+        }
+
+        if ($request->filled('category_id')) {
+            $catId = $request->integer('category_id');
+            $hasParentCol = Schema::hasColumn('categories', 'parent_id');
+            $query->whereHas('items.product', function ($q) use ($catId, $hasParentCol) {
+                $q->where('category_id', $catId);
+                if ($hasParentCol) {
+                    $q->orWhereHas('category', fn ($cq) => $cq->where('parent_id', $catId));
+                }
+            });
         }
 
         if ($request->filled('search')) {
@@ -61,6 +72,28 @@ class PosController extends Controller
         }
 
         $orders = $query->paginate($request->integer('per_page', 20));
+
+        // Hitung akumulasi total poin per nomor HP agar selalu akurat lintas transaksi
+        if (Schema::hasColumn('orders', 'customer_points')) {
+            $phonePointsMap = [];
+            $allOrderPoints = Order::where('customer_points', '>', 0)
+                ->get(['customer_id', 'customer_phone', 'customer_points']);
+            foreach ($allOrderPoints as $op) {
+                $norm = $this->normalizePhone($op->customer_phone);
+                $key = $norm ? 'p:' . $norm : ($op->customer_id ? 'c:' . $op->customer_id : null);
+                if ($key) {
+                    $phonePointsMap[$key] = ($phonePointsMap[$key] ?? 0) + (int) $op->customer_points;
+                }
+            }
+
+            $orders->getCollection()->transform(function (Order $order) use ($phonePointsMap) {
+                $norm = $this->normalizePhone($order->customer_phone ?? $order->customer?->phone);
+                $key = $norm ? 'p:' . $norm : ($order->customer_id ? 'c:' . $order->customer_id : null);
+                $accumulated = $key ? ($phonePointsMap[$key] ?? (int) ($order->customer?->points ?? 0)) : (int) ($order->customer_points ?? 0);
+                $order->setAttribute('customer_total_points', $accumulated);
+                return $order;
+            });
+        }
 
         return response()->json([
             'success' => true,
@@ -101,6 +134,9 @@ class PosController extends Controller
             'customer_address' => ['nullable', 'string', 'max:500'],
             'medical_notes' => ['nullable', 'string', 'max:500'],
             'customer_points' => ['nullable', 'integer', 'min:0'],
+            'customer_rating' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'rating_notes' => ['nullable', 'string', 'max:255'],
+            'checked_by' => ['nullable', 'string', 'max:120'],
             'delivery_date' => ['nullable', 'date'],
 
             // Items
@@ -270,6 +306,17 @@ class PosController extends Controller
             if (Schema::hasColumn('orders', 'customer_points')) {
                 $orderPayload['customer_points'] = $earnedPoints;
             }
+            if (Schema::hasColumn('orders', 'customer_rating') && ! empty($validated['customer_rating'])) {
+                $orderPayload['customer_rating'] = (int) $validated['customer_rating'];
+            }
+            if (Schema::hasColumn('orders', 'rating_notes') && ! empty($validated['rating_notes'])) {
+                $orderPayload['rating_notes'] = trim($validated['rating_notes']);
+            }
+            if (Schema::hasColumn('orders', 'checked_by')) {
+                $orderPayload['checked_by'] = ! empty($validated['checked_by'])
+                    ? trim($validated['checked_by'])
+                    : ('Optometri - ' . ($request->user()?->name ?? 'Staff'));
+            }
             if (Schema::hasColumn('orders', 'company_id')) {
                 $orderPayload['company_id'] = $validated['company_id'] ?? $request->user()?->company_id;
             }
@@ -424,6 +471,9 @@ class PosController extends Controller
             'customer_address' => ['nullable', 'string', 'max:500'],
             'medical_notes' => ['nullable', 'string', 'max:500'],
             'customer_points' => ['nullable', 'integer', 'min:0'],
+            'customer_rating' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'rating_notes' => ['nullable', 'string', 'max:255'],
+            'checked_by' => ['nullable', 'string', 'max:120'],
             'delivery_date' => ['nullable', 'date'],
             'discount_type' => ['nullable', 'in:percentage,nominal'],
             'discount_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
@@ -516,8 +566,8 @@ class PosController extends Controller
                     'address' => $validated['customer_address'] ?? $order->customer->address,
                     'medical_notes' => $validated['medical_notes'] ?? $order->customer->medical_notes,
                 ];
-                if (Schema::hasColumn('customers', 'points') && array_key_exists('customer_points', $validated)) {
-                    $custUpdate['points'] = (int) ($validated['customer_points'] ?? 0);
+                if (Schema::hasColumn('customers', 'points') && Schema::hasColumn('orders', 'customer_points')) {
+                    $custUpdate['points'] = (int) Order::where('customer_id', $order->customer->id)->sum('customer_points');
                 }
                 $order->customer->update($custUpdate);
             }
@@ -598,13 +648,50 @@ class PosController extends Controller
             }
 
             $invoiceNumber = $order->invoice_number;
+            $affectedCustomerId = $order->customer_id;
             $order->delete();
+
+            if ($affectedCustomerId && Schema::hasColumn('customers', 'points') && Schema::hasColumn('orders', 'customer_points')) {
+                $recalcPoints = (int) Order::where('customer_id', $affectedCustomerId)->sum('customer_points');
+                Customer::where('id', $affectedCustomerId)->update(['points' => $recalcPoints]);
+            }
 
             return response()->json([
                 'success' => true,
                 'message' => "Transaksi {$invoiceNumber} berhasil dihapus dan stok telah dikembalikan.",
             ]);
         });
+    }
+
+    /**
+     * Kasir / Admin memberi rating (1-5 bintang) kepada pelanggan pada suatu transaksi.
+     */
+    public function rateCustomer(Request $request, int $id): JsonResponse
+    {
+        if (! Schema::hasColumn('orders', 'customer_rating')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kolom customer_rating belum tersedia di database. Jalankan DDL terlebih dahulu.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'customer_rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'rating_notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $order = Order::findOrFail($id);
+        $updateData = ['customer_rating' => (int) $validated['customer_rating']];
+        if (Schema::hasColumn('orders', 'rating_notes')) {
+            $updateData['rating_notes'] = $validated['rating_notes'] ?? null;
+        }
+        $order->update($updateData);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Rating pelanggan berhasil disimpan.',
+            'data' => $order->fresh(['customer', 'cashier', 'items.product.category', 'prescription']),
+        ]);
     }
 
     /**

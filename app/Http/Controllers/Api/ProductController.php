@@ -21,7 +21,14 @@ class ProductController extends Controller
         $relations = Schema::hasColumn('categories', 'parent_id')
             ? ['category.parent', 'unit']
             : ['category', 'unit'];
+        if (Schema::hasColumn('products', 'company_id')) {
+            $relations[] = 'company';
+        }
         $query = Product::with($relations)->where('is_active', true);
+
+        if ($request->filled('company_id') && Schema::hasColumn('products', 'company_id')) {
+            $query->where('company_id', $request->integer('company_id'));
+        }
 
         if ($request->filled('category_id')) {
             $query->where('category_id', $request->category_id);
@@ -61,6 +68,7 @@ class ProductController extends Controller
         $validated = $request->validate([
             'category_id' => ['required', 'exists:categories,id'],
             'unit_id' => ['nullable', 'exists:units,id'],
+            'company_id' => ['nullable', 'integer'],
             'sku' => ['nullable', 'string', 'max:50', 'unique:products,sku'],
             'barcode' => ['nullable', 'string', 'max:60'],
             'name' => ['required', 'string', 'max:200'],
@@ -81,15 +89,25 @@ class ProductController extends Controller
             unset($validated['lens_sph'], $validated['lens_cyl'], $validated['lens_add']);
         }
 
+        $hasCompanyCol = Schema::hasColumn('products', 'company_id');
+        if ($hasCompanyCol) {
+            $validated['company_id'] = $validated['company_id'] ?? $request->user()?->company_id;
+        } else {
+            unset($validated['company_id']);
+        }
+
         $initialStock = (int) ($validated['current_stock'] ?? 0);
         $trimmedName = trim($validated['name']);
         $validated['name'] = $trimmedName;
 
-        // Jika nama + kategori sudah ada pada produk aktif, otomatis tambah qty stoknya
-        $existing = Product::where('is_active', true)
+        // Jika nama + kategori (+ company) sudah ada pada produk aktif, otomatis tambah qty stoknya
+        $existingQuery = Product::where('is_active', true)
             ->where('category_id', $validated['category_id'])
-            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($trimmedName)])
-            ->first();
+            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($trimmedName)]);
+        if ($hasCompanyCol && ! empty($validated['company_id'])) {
+            $existingQuery->where('company_id', $validated['company_id']);
+        }
+        $existing = $existingQuery->first();
 
         if ($existing) {
             return DB::transaction(function () use ($existing, $validated, $initialStock, $hasLensCols) {

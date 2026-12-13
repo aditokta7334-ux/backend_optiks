@@ -38,6 +38,13 @@ class AuthController extends Controller
             ], 401);
         }
 
+        if (Schema::hasColumn('users', 'is_approved') && ! $user->is_approved) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun Anda masih menunggu konfirmasi/persetujuan dari Admin sebelum bisa login.',
+            ], 403);
+        }
+
         $token = $user->createApiToken($validated['device_name'] ?? 'arjuna-mayway-flutter');
 
         return response()->json([
@@ -72,23 +79,46 @@ class AuthController extends Controller
             'password.confirmed' => 'Konfirmasi password tidak cocok.',
         ]);
 
-        $user = User::create([
+        $userPayload = [
             'name' => $validated['name'],
             'email' => $validated['email'],
             'phone' => $validated['phone'] ?? null,
             'password' => $validated['password'],
-            'role' => 'customer',
+            'role' => 'kasir',
             'membership_tier' => 'Silver',
-        ]);
+        ];
+
+        $needsApproval = Schema::hasColumn('users', 'is_approved');
+        if ($needsApproval) {
+            $userPayload['is_approved'] = false;
+        }
+
+        $user = User::create($userPayload);
+
+        if ($needsApproval) {
+            return response()->json([
+                'success' => true,
+                'pending_approval' => true,
+                'message' => 'Pendaftaran berhasil! Akun Anda menunggu konfirmasi dari Admin sebelum dapat login.',
+                'data' => [
+                    'token' => '',
+                    'token_type' => 'Bearer',
+                    'pending_approval' => true,
+                    'user' => $this->formatUser($user),
+                ],
+            ], 201);
+        }
 
         $token = $user->createApiToken($validated['device_name'] ?? 'arjuna-mayway-flutter');
 
         return response()->json([
             'success' => true,
+            'pending_approval' => false,
             'message' => 'Akun berhasil dibuat. Selamat datang di Optik Arjuna & May Way!',
             'data' => [
                 'token' => $token,
                 'token_type' => 'Bearer',
+                'pending_approval' => false,
                 'user' => $this->formatUser($user),
             ],
         ], 201);
@@ -145,6 +175,112 @@ class AuthController extends Controller
     }
 
     /**
+     * Daftar user baru yang menunggu persetujuan Admin.
+     */
+    public function pendingUsers(Request $request): JsonResponse
+    {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat mengakses konfirmasi user.',
+            ], 403);
+        }
+
+        if (! Schema::hasColumn('users', 'is_approved')) {
+            return response()->json([
+                'success' => true,
+                'data' => [],
+            ]);
+        }
+
+        $pending = User::where('is_approved', false)
+            ->latest('created_at')
+            ->get()
+            ->map(fn (User $u) => $this->formatUser($u))
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'data' => $pending,
+        ]);
+    }
+
+    /**
+     * Setujui (approve) pendaftaran user baru oleh Admin.
+     */
+    public function approveUser(Request $request, int $id): JsonResponse
+    {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat menyetujui pendaftaran user.',
+            ], 403);
+        }
+
+        if (! Schema::hasColumn('users', 'is_approved')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kolom is_approved belum tersedia di database.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'role' => ['nullable', 'in:admin,kasir,optometrist,customer'],
+        ]);
+
+        $target = User::findOrFail($id);
+        $updateData = ['is_approved' => true];
+        if (! empty($validated['role'])) {
+            $updateData['role'] = $validated['role'];
+        }
+        if (Schema::hasColumn('users', 'approved_at')) {
+            $updateData['approved_at'] = now();
+        }
+        if (Schema::hasColumn('users', 'approved_by')) {
+            $updateData['approved_by'] = $request->user()?->id;
+        }
+
+        $target->update($updateData);
+
+        return response()->json([
+            'success' => true,
+            'message' => "Akun {$target->name} berhasil disetujui dan kini dapat login.",
+            'data' => [
+                'user' => $this->formatUser($target),
+            ],
+        ]);
+    }
+
+    /**
+     * Tolak & hapus pendaftaran user yang belum disetujui.
+     */
+    public function rejectUser(Request $request, int $id): JsonResponse
+    {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat menolak pendaftaran user.',
+            ], 403);
+        }
+
+        $target = User::findOrFail($id);
+        if (Schema::hasColumn('users', 'is_approved') && $target->is_approved) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun sudah aktif dan tidak bisa ditolak.',
+            ], 422);
+        }
+
+        $name = $target->name;
+        $target->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => "Pendaftaran {$name} telah ditolak.",
+        ]);
+    }
+
+    /**
      * Logout dan hapus token yang sedang aktif.
      */
     public function logout(Request $request): JsonResponse
@@ -190,6 +326,7 @@ class AuthController extends Controller
             'email' => $user->email,
             'phone' => $user->phone,
             'role' => $user->role,
+            'is_approved' => Schema::hasColumn('users', 'is_approved') ? (bool) $user->is_approved : true,
             'company_id' => $companyId,
             'company' => $companyData,
             'membership_tier' => $user->membership_tier,

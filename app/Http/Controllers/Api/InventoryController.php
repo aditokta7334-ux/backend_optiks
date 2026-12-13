@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class InventoryController extends Controller
@@ -22,9 +23,17 @@ class InventoryController extends Controller
      */
     public function goodsReceipts(Request $request): JsonResponse
     {
-        $receipts = GoodsReceipt::with(['supplier', 'receiver', 'items.product'])
-            ->latest('receipt_date')
-            ->paginate($request->integer('per_page', 20));
+        $relations = ['supplier', 'receiver', 'items.product'];
+        if (Schema::hasColumn('goods_receipts', 'company_id')) {
+            $relations[] = 'company';
+        }
+        $query = GoodsReceipt::with($relations)->latest('receipt_date');
+
+        if ($request->filled('company_id') && Schema::hasColumn('goods_receipts', 'company_id')) {
+            $query->where('company_id', $request->integer('company_id'));
+        }
+
+        $receipts = $query->paginate($request->integer('per_page', 20));
 
         return response()->json([
             'success' => true,
@@ -58,7 +67,7 @@ class InventoryController extends Controller
             $nextNum = $lastReceipt ? ($lastReceipt->id + 1) : 1;
             $receiptNumber = 'GR-' . date('Ymd') . '-' . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
 
-            $receipt = GoodsReceipt::create([
+            $receiptPayload = [
                 'receipt_number' => $receiptNumber,
                 'supplier_id' => $validated['supplier_id'],
                 'receipt_date' => $validated['receipt_date'],
@@ -66,7 +75,13 @@ class InventoryController extends Controller
                 'total_cost' => $totalCost,
                 'received_by' => $request->user()?->id,
                 'notes' => $validated['notes'] ?? null,
-            ]);
+            ];
+            if (Schema::hasColumn('goods_receipts', 'company_id')) {
+                $receiptPayload['company_id'] = $request->filled('company_id')
+                    ? $request->integer('company_id')
+                    : $request->user()?->company_id;
+            }
+            $receipt = GoodsReceipt::create($receiptPayload);
 
             foreach ($validated['items'] as $itemData) {
                 $product = Product::lockForUpdate()->find($itemData['product_id']);
@@ -120,6 +135,11 @@ class InventoryController extends Controller
             $query->where('product_id', $productId);
         }
 
+        if ($request->filled('company_id') && Schema::hasColumn('products', 'company_id')) {
+            $cid = $request->integer('company_id');
+            $query->whereHas('product', fn ($q) => $q->where('company_id', $cid));
+        }
+
         if ($request->filled('type')) {
             $query->where('mutation_type', $request->type);
         }
@@ -137,9 +157,17 @@ class InventoryController extends Controller
      */
     public function stockOpnames(Request $request): JsonResponse
     {
-        $opnames = StockOpname::with(['conductor', 'items.product.category'])
-            ->latest('opname_date')
-            ->paginate($request->integer('per_page', 20));
+        $relations = ['conductor', 'items.product.category'];
+        if (Schema::hasColumn('stock_opnames', 'company_id')) {
+            $relations[] = 'company';
+        }
+        $query = StockOpname::with($relations)->latest('opname_date');
+
+        if ($request->filled('company_id') && Schema::hasColumn('stock_opnames', 'company_id')) {
+            $query->where('company_id', $request->integer('company_id'));
+        }
+
+        $opnames = $query->paginate($request->integer('per_page', 20));
 
         return response()->json([
             'success' => true,
@@ -166,7 +194,7 @@ class InventoryController extends Controller
             $nextNum = $lastOpname ? ($lastOpname->id + 1) : 1;
             $opnameNumber = 'STO-' . date('Ymd') . '-' . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
 
-            $opname = StockOpname::create([
+            $opnamePayload = [
                 'opname_number' => $opnameNumber,
                 'opname_date' => $validated['opname_date'],
                 'conducted_by' => $request->user()?->id,
@@ -174,7 +202,13 @@ class InventoryController extends Controller
                 'total_items_checked' => count($validated['items']),
                 'total_difference_items' => 0,
                 'notes' => $validated['notes'] ?? null,
-            ]);
+            ];
+            if (Schema::hasColumn('stock_opnames', 'company_id')) {
+                $opnamePayload['company_id'] = $request->filled('company_id')
+                    ? $request->integer('company_id')
+                    : $request->user()?->company_id;
+            }
+            $opname = StockOpname::create($opnamePayload);
 
             $diffCount = 0;
             foreach ($validated['items'] as $itemData) {

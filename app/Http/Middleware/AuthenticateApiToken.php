@@ -30,22 +30,20 @@ class AuthenticateApiToken
         if (! $tokenRecord || ! $tokenRecord->user) {
             return response()->json([
                 'success' => false,
-                'message' => 'Token tidak valid atau sesi telah berakhir.',
+                'message' => 'Token tidak valid. Silakan login kembali.',
             ], 401);
         }
 
-        if ($tokenRecord->expires_at && $tokenRecord->expires_at->isPast()) {
-            $tokenRecord->delete();
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Token sudah kedaluwarsa. Silakan login kembali.',
-            ], 401);
-        }
-
+        // Login tanpa batas waktu sesi (token tidak kedaluwarsa otomatis)
         $tokenRecord->forceFill(['last_used_at' => now()])->save();
 
         $user = $tokenRecord->user;
+        if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'is_approved') && $user->is_approved === false) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akun Anda belum dikonfirmasi oleh Admin.',
+            ], 403);
+        }
         $request->setUserResolver(fn () => $user);
         $request->attributes->set('current_api_token', $tokenRecord);
         Auth::setUser($user);

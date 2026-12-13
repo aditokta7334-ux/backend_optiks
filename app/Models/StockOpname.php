@@ -12,6 +12,7 @@ class StockOpname extends Model
         'opname_number',
         'opname_date',
         'conducted_by',
+        'company_id',
         'status', // draft, approved
         'total_items_checked',
         'total_difference_items',
@@ -30,6 +31,11 @@ class StockOpname extends Model
     public function conductor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'conducted_by');
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
     }
 
     public function items(): HasMany

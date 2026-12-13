@@ -28,6 +28,11 @@ Route::middleware('api.token')->group(function () {
     Route::put('/me/company', [AuthController::class, 'updateCompany']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
+    // Konfirmasi Pendaftaran User Baru (Admin)
+    Route::get('/users/pending', [AuthController::class, 'pendingUsers']);
+    Route::post('/users/{id}/approve', [AuthController::class, 'approveUser']);
+    Route::delete('/users/{id}/reject', [AuthController::class, 'rejectUser']);
+
     // 1. Dashboard Monitoring & Analitik
     Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
 
@@ -56,6 +61,7 @@ Route::middleware('api.token')->group(function () {
     Route::put('/pos/orders/{id}', [PosController::class, 'update']);
     Route::delete('/pos/orders/{id}', [PosController::class, 'destroy']);
     Route::post('/pos/orders/{id}/settle', [PosController::class, 'settlePayment']);
+    Route::post('/pos/orders/{id}/rating', [PosController::class, 'rateCustomer']);
     Route::put('/pos/orders/{id}/status', [PosController::class, 'updateStatus']);
 
     // 6. Inventori (IN Penerimaan Barang, Kartu Stok, dan STO)

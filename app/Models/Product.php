@@ -11,6 +11,7 @@ class Product extends Model
     protected $fillable = [
         'category_id',
         'unit_id',
+        'company_id',
         'sku',
         'barcode',
         'name',
@@ -46,6 +47,11 @@ class Product extends Model
     public function unit(): BelongsTo
     {
         return $this->belongsTo(Unit::class);
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
     }
 
     public function stockMutations(): HasMany

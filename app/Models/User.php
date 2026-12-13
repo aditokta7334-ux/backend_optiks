@@ -18,6 +18,9 @@ use Illuminate\Support\Str;
     'phone',
     'password',
     'role',
+    'is_approved',
+    'approved_at',
+    'approved_by',
     'company_id',
     'membership_tier',
     'prescription_od',
@@ -39,6 +42,8 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'is_approved' => 'boolean',
             'last_exam_date' => 'date:Y-m-d',
             'password' => 'hashed',
         ];
@@ -55,16 +60,16 @@ class User extends Authenticatable
     }
 
     /**
-     * Membuat personal API token baru untuk autentikasi Flutter.
+     * Membuat personal API token tanpa batas waktu sesi (tidak kedaluwarsa).
      */
-    public function createApiToken(string $deviceName = 'flutter-app', int $daysValid = 30): string
+    public function createApiToken(string $deviceName = 'flutter-app'): string
     {
         $plainTextToken = Str::random(64);
 
         $this->tokens()->create([
             'name' => $deviceName,
             'token' => hash('sha256', $plainTextToken),
-            'expires_at' => now()->addDays($daysValid),
+            'expires_at' => null,
         ]);
 
         return $plainTextToken;
