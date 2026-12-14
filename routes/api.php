@@ -35,6 +35,7 @@ Route::middleware('api.token')->group(function () {
 
     // 1. Dashboard Monitoring & Analitik
     Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
+    Route::get('/dashboard/report', [DashboardController::class, 'report']);
 
     // 2. Master Data & Opsi Visus
     Route::get('/companies', [MasterController::class, 'companies']);

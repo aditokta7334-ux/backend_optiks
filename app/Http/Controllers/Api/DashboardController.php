@@ -19,18 +19,7 @@ class DashboardController extends Controller
      */
     public function stats(Request $request): JsonResponse
     {
-        $period = $request->input('period', 'daily');
-        if (! in_array($period, ['daily', 'monthly', 'yearly'], true)) {
-            $period = 'daily';
-        }
-
-        try {
-            $refDate = $request->filled('date')
-                ? Carbon::parse($request->input('date'))
-                : Carbon::today();
-        } catch (\Throwable) {
-            $refDate = Carbon::today();
-        }
+        [$period, $refDate, $start, $end, $periodLabel] = $this->resolvePeriodRange($request);
 
         $hasCompanyColumn = Schema::hasColumn('orders', 'company_id');
         $companyId = $request->filled('company_id') && is_numeric($request->input('company_id'))
@@ -67,11 +56,46 @@ class DashboardController extends Controller
         // Tentukan rentang periode aktif & grafik berdasarkan filter
         $chartSales = [];
 
-        if ($period === 'yearly') {
-            $start = $refDate->copy()->startOfYear();
-            $end = $refDate->copy()->endOfYear();
+        if ($period === 'range') {
+            $periodOrders = $orderQuery()->whereBetween('order_date', [$start, $end])->get();
+            $diffDays = (int) $start->copy()->startOfDay()->diffInDays($end->copy()->startOfDay()) + 1;
+            $chartTitle = 'Tren Penjualan ' . $periodLabel;
+
+            if ($diffDays <= 31) {
+                $chartSubtitle = "Grafik {$diffDays} Hari";
+                for ($i = 0; $i < $diffDays; $i++) {
+                    $d = $start->copy()->startOfDay()->addDays($i);
+                    $dTotal = $orderQuery()->whereDate('order_date', $d)->sum('net_total');
+                    $dCount = $orderQuery()->whereDate('order_date', $d)->count();
+                    $chartSales[] = [
+                        'date' => $d->format('Y-m-d'),
+                        'day_name' => $d->format('d/m'),
+                        'total' => (float) $dTotal,
+                        'count' => $dCount,
+                    ];
+                }
+            } else {
+                $chartSubtitle = 'Grafik Bulanan';
+                $cursor = $start->copy()->startOfMonth();
+                $endMonth = $end->copy()->startOfMonth();
+                while ($cursor->lte($endMonth)) {
+                    $mStart = $cursor->copy()->startOfMonth();
+                    $mEnd = $cursor->copy()->endOfMonth();
+                    if ($mStart->lt($start)) $mStart = $start->copy();
+                    if ($mEnd->gt($end)) $mEnd = $end->copy();
+                    $mTotal = $orderQuery()->whereBetween('order_date', [$mStart, $mEnd])->sum('net_total');
+                    $mCount = $orderQuery()->whereBetween('order_date', [$mStart, $mEnd])->count();
+                    $chartSales[] = [
+                        'date' => $cursor->format('Y-m-d'),
+                        'day_name' => $cursor->translatedFormat('M y'),
+                        'total' => (float) $mTotal,
+                        'count' => $mCount,
+                    ];
+                    $cursor->addMonth();
+                }
+            }
+        } elseif ($period === 'yearly') {
             $periodOrders = $yearOrders;
-            $periodLabel = $refDate->format('Y');
             $chartTitle = 'Tren Penjualan Tahun ' . $refDate->format('Y');
             $chartSubtitle = 'Grafik 12 Bulan';
 
@@ -91,10 +115,7 @@ class DashboardController extends Controller
                 ];
             }
         } elseif ($period === 'monthly') {
-            $start = $refDate->copy()->startOfMonth();
-            $end = $refDate->copy()->endOfMonth();
             $periodOrders = $monthOrders;
-            $periodLabel = $refDate->translatedFormat('M Y');
             $chartTitle = 'Tren Penjualan 6 Bulan Terakhir';
             $chartSubtitle = 'Grafik Bulanan';
 
@@ -114,10 +135,7 @@ class DashboardController extends Controller
                 ];
             }
         } else {
-            $start = $refDate->copy()->startOfDay();
-            $end = $refDate->copy()->endOfDay();
             $periodOrders = $dayOrders;
-            $periodLabel = $refDate->translatedFormat('d M Y');
             $chartTitle = 'Tren Penjualan 7 Hari Terakhir';
             $chartSubtitle = 'Grafik Harian';
 
@@ -256,6 +274,8 @@ class DashboardController extends Controller
                 'period' => $period,
                 'period_label' => $periodLabel,
                 'reference_date' => $refDate->format('Y-m-d'),
+                'start_date' => $start->format('Y-m-d'),
+                'end_date' => $end->format('Y-m-d'),
                 'period_sales' => $periodSales,
                 'period_orders_count' => $periodOrdersCount,
                 'period_balance_due' => $periodBalanceDue,
@@ -276,6 +296,122 @@ class DashboardController extends Controller
                 'pipeline' => $pipeline,
             ],
         ]);
+    }
+
+    /**
+     * Data lengkap laporan penjualan untuk export Excel & PDF (Harian / Bulanan / Tahunan / Range Tanggal).
+     */
+    public function report(Request $request): JsonResponse
+    {
+        [$period, $refDate, $start, $end, $periodLabel] = $this->resolvePeriodRange($request);
+
+        $hasCompanyColumn = Schema::hasColumn('orders', 'company_id');
+        $companyId = $request->filled('company_id') && is_numeric($request->input('company_id'))
+            ? (int) $request->input('company_id')
+            : null;
+        $selectedCompany = ($companyId && Schema::hasTable('companies'))
+            ? Company::find($companyId)
+            : null;
+
+        $relations = ['customer', 'cashier', 'items.product.category', 'prescription'];
+        if ($hasCompanyColumn) {
+            $relations[] = 'company';
+        }
+
+        $query = Order::with($relations)
+            ->whereBetween('order_date', [$start, $end])
+            ->orderBy('order_date');
+
+        if ($hasCompanyColumn && $companyId) {
+            $query->where('company_id', $companyId);
+        }
+
+        $orders = $query->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'period' => $period,
+                'period_label' => $periodLabel,
+                'start_date' => $start->format('Y-m-d'),
+                'end_date' => $end->format('Y-m-d'),
+                'company_id' => $selectedCompany?->id,
+                'company_name' => $selectedCompany?->name ?? 'Semua Company',
+                'summary' => [
+                    'total_orders' => $orders->count(),
+                    'total_subtotal' => (float) $orders->sum('subtotal'),
+                    'total_discount' => (float) $orders->sum('discount_amount'),
+                    'total_sales' => (float) $orders->sum('net_total'),
+                    'total_paid' => (float) $orders->sum('advance_payment'),
+                    'total_balance_due' => (float) $orders->where('payment_status', '!=', 'paid')->sum('balance_due'),
+                    'total_points' => Schema::hasColumn('orders', 'customer_points')
+                        ? (int) $orders->sum('customer_points')
+                        : 0,
+                ],
+                'orders' => $orders,
+            ],
+        ]);
+    }
+
+    /**
+     * @return array{0: string, 1: Carbon, 2: Carbon, 3: Carbon, 4: string}
+     */
+    private function resolvePeriodRange(Request $request): array
+    {
+        $period = $request->input('period', 'daily');
+        if (! in_array($period, ['daily', 'monthly', 'yearly', 'range'], true)) {
+            $period = 'daily';
+        }
+
+        try {
+            $refDate = $request->filled('date')
+                ? Carbon::parse($request->input('date'))
+                : Carbon::today();
+        } catch (\Throwable) {
+            $refDate = Carbon::today();
+        }
+
+        if ($period === 'range') {
+            try {
+                $start = $request->filled('start_date')
+                    ? Carbon::parse($request->input('start_date'))->startOfDay()
+                    : $refDate->copy()->startOfDay();
+                $end = $request->filled('end_date')
+                    ? Carbon::parse($request->input('end_date'))->endOfDay()
+                    : $start->copy()->endOfDay();
+            } catch (\Throwable) {
+                $start = $refDate->copy()->startOfDay();
+                $end = $refDate->copy()->endOfDay();
+            }
+            if ($end->lt($start)) {
+                [$start, $end] = [$end->copy()->startOfDay(), $start->copy()->endOfDay()];
+            }
+            $periodLabel = $start->format('d M Y') . ' - ' . $end->format('d M Y');
+
+            return [$period, $refDate, $start, $end, $periodLabel];
+        }
+
+        if ($period === 'yearly') {
+            $start = $refDate->copy()->startOfYear();
+            $end = $refDate->copy()->endOfYear();
+            $periodLabel = $refDate->format('Y');
+
+            return [$period, $refDate, $start, $end, $periodLabel];
+        }
+
+        if ($period === 'monthly') {
+            $start = $refDate->copy()->startOfMonth();
+            $end = $refDate->copy()->endOfMonth();
+            $periodLabel = $refDate->translatedFormat('M Y');
+
+            return [$period, $refDate, $start, $end, $periodLabel];
+        }
+
+        $start = $refDate->copy()->startOfDay();
+        $end = $refDate->copy()->endOfDay();
+        $periodLabel = $refDate->translatedFormat('d M Y');
+
+        return [$period, $refDate, $start, $end, $periodLabel];
     }
 
     private function normalizePhone(?string $phone): ?string
