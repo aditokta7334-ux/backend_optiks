@@ -394,10 +394,15 @@ class PosController extends Controller
                 OrderPrescription::create($prescPayload);
             }
 
+            $relations = ['customer', 'cashier', 'items.product', 'prescription'];
+            if (Schema::hasColumn('orders', 'company_id')) {
+                $relations[] = 'company';
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => "Transaksi {$order->invoice_number} berhasil diproses.",
-                'data' => $order->load(['customer', 'cashier', 'items.product', 'prescription']),
+                'data' => $order->load($relations),
             ], 201);
         });
     }
@@ -424,10 +429,15 @@ class PosController extends Controller
             'order_status' => $newBalance <= 0 ? 'completed' : $order->order_status,
         ]);
 
+        $relations = ['customer', 'items', 'prescription'];
+        if (Schema::hasColumn('orders', 'company_id')) {
+            $relations[] = 'company';
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Pembayaran pelunasan berhasil dicatat.',
-            'data' => $order->fresh(['customer', 'items', 'prescription']),
+            'data' => $order->fresh($relations),
         ]);
     }
 
@@ -602,10 +612,15 @@ class PosController extends Controller
                 }
             }
 
+            $relations = ['customer', 'cashier', 'items.product', 'prescription'];
+            if (Schema::hasColumn('orders', 'company_id')) {
+                $relations[] = 'company';
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => "Transaksi {$order->invoice_number} berhasil diperbarui.",
-                'data' => $order->fresh(['customer', 'cashier', 'items.product', 'prescription']),
+                'data' => $order->fresh($relations),
             ]);
         });
     }

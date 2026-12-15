@@ -10,6 +10,9 @@ class Company extends Model
     protected $fillable = [
         'name',
         'code',
+        'address',
+        'phone',
+        'logo',
         'is_active',
     ];
 

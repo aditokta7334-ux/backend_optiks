@@ -316,6 +316,9 @@ class AuthController extends Controller
                     'id' => $user->company->id,
                     'name' => $user->company->name,
                     'code' => $user->company->code,
+                    'address' => Schema::hasColumn('companies', 'address') ? $user->company->address : null,
+                    'phone' => Schema::hasColumn('companies', 'phone') ? $user->company->phone : null,
+                    'logo' => Schema::hasColumn('companies', 'logo') ? $user->company->logo : null,
                 ];
             }
         }

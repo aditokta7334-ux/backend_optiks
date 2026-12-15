@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\Company;
+use App\Models\Order;
 use App\Models\Supplier;
 use App\Models\Unit;
 use Illuminate\Http\JsonResponse;
@@ -14,6 +15,22 @@ use Illuminate\Support\Str;
 
 class MasterController extends Controller
 {
+    /**
+     * Daftar kolom companies yang aman dipilih sesuai skema DB aktif.
+     *
+     * @return array<int, string>
+     */
+    private function companySelectColumns(): array
+    {
+        $cols = ['id', 'name', 'code', 'is_active'];
+        foreach (['address', 'phone', 'logo'] as $extra) {
+            if (Schema::hasColumn('companies', $extra)) {
+                $cols[] = $extra;
+            }
+        }
+        return $cols;
+    }
+
     /**
      * Ambil daftar company aktif (May Way, Arjuna, dst).
      */
@@ -28,7 +45,7 @@ class MasterController extends Controller
 
         $companies = Company::where('is_active', true)
             ->orderBy('id')
-            ->get(['id', 'name', 'code', 'is_active']);
+            ->get($this->companySelectColumns());
 
         return response()->json([
             'success' => true,
@@ -41,6 +58,13 @@ class MasterController extends Controller
      */
     public function storeCompany(Request $request): JsonResponse
     {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat mengelola data company.',
+            ], 403);
+        }
+
         if (! Schema::hasTable('companies')) {
             return response()->json([
                 'success' => false,
@@ -51,6 +75,9 @@ class MasterController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120', 'unique:companies,name'],
             'code' => ['nullable', 'string', 'max:30', 'unique:companies,code'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'phone' => ['nullable', 'string', 'max:50'],
+            'logo' => ['nullable', 'string', 'max:2000000'],
         ], [
             'name.required' => 'Nama company wajib diisi.',
             'name.unique' => 'Nama company sudah terdaftar.',
@@ -64,17 +91,152 @@ class MasterController extends Controller
             $code .= '_' . strtoupper(Str::random(3));
         }
 
-        $company = Company::create([
+        $payload = [
             'name' => trim($validated['name']),
             'code' => substr($code, 0, 30),
             'is_active' => true,
-        ]);
+        ];
+        if (Schema::hasColumn('companies', 'address')) {
+            $payload['address'] = isset($validated['address']) && trim($validated['address']) !== ''
+                ? trim($validated['address'])
+                : null;
+        }
+        if (Schema::hasColumn('companies', 'phone')) {
+            $payload['phone'] = isset($validated['phone']) && trim($validated['phone']) !== ''
+                ? trim($validated['phone'])
+                : null;
+        }
+        if (Schema::hasColumn('companies', 'logo')) {
+            $payload['logo'] = isset($validated['logo']) && trim($validated['logo']) !== ''
+                ? trim($validated['logo'])
+                : null;
+        }
+
+        $company = Company::create($payload);
 
         return response()->json([
             'success' => true,
             'message' => 'Company baru berhasil ditambahkan.',
-            'data' => $company,
+            'data' => $company->fresh(),
         ], 201);
+    }
+
+    /**
+     * Edit data company (nama, alamat, telepon, dan logo).
+     */
+    public function updateCompany(Request $request, int $id): JsonResponse
+    {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat mengubah data company.',
+            ], 403);
+        }
+
+        if (! Schema::hasTable('companies')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tabel companies belum tersedia di database.',
+            ], 422);
+        }
+
+        $company = Company::findOrFail($id);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:120', 'unique:companies,name,' . $company->id],
+            'code' => ['nullable', 'string', 'max:30', 'unique:companies,code,' . $company->id],
+            'address' => ['nullable', 'string', 'max:500'],
+            'phone' => ['nullable', 'string', 'max:50'],
+            'logo' => ['nullable', 'string', 'max:2000000'],
+        ], [
+            'name.required' => 'Nama company wajib diisi.',
+            'name.unique' => 'Nama company sudah terdaftar.',
+        ]);
+
+        $payload = [
+            'name' => trim($validated['name']),
+        ];
+        if (! empty($validated['code'])) {
+            $payload['code'] = substr(strtoupper(trim($validated['code'])), 0, 30);
+        }
+        if (Schema::hasColumn('companies', 'address') && array_key_exists('address', $validated)) {
+            $payload['address'] = $validated['address'] !== null && trim($validated['address']) !== ''
+                ? trim($validated['address'])
+                : null;
+        }
+        if (Schema::hasColumn('companies', 'phone') && array_key_exists('phone', $validated)) {
+            $payload['phone'] = $validated['phone'] !== null && trim($validated['phone']) !== ''
+                ? trim($validated['phone'])
+                : null;
+        }
+        if (Schema::hasColumn('companies', 'logo') && array_key_exists('logo', $validated)) {
+            $payload['logo'] = $validated['logo'] !== null && trim($validated['logo']) !== ''
+                ? trim($validated['logo'])
+                : null;
+        }
+
+        $company->update($payload);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data company berhasil diperbarui.',
+            'data' => Company::select($this->companySelectColumns())->find($company->id),
+        ]);
+    }
+
+    /**
+     * Hapus atau nonaktifkan company.
+     */
+    public function destroyCompany(Request $request, int $id): JsonResponse
+    {
+        if ($request->user()?->role === 'kasir') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya Admin yang dapat menghapus company.',
+            ], 403);
+        }
+
+        if (! Schema::hasTable('companies')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tabel companies belum tersedia di database.',
+            ], 422);
+        }
+
+        $company = Company::findOrFail($id);
+
+        $fallbackCompany = Company::where('is_active', true)
+            ->where('id', '!=', $company->id)
+            ->orderBy('id')
+            ->first();
+
+        if (! $fallbackCompany) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Minimal harus ada satu company aktif.',
+            ], 422);
+        }
+
+        if (Schema::hasColumn('users', 'company_id')) {
+            $company->users()->update(['company_id' => $fallbackCompany->id]);
+        }
+
+        $hasOrders = Schema::hasColumn('orders', 'company_id')
+            && Order::where('company_id', $company->id)->exists();
+
+        if ($hasOrders) {
+            $company->update(['is_active' => false]);
+        } else {
+            $company->delete();
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => "Company \"{$company->name}\" berhasil dihapus.",
+            'data' => [
+                'fallback_company' => Company::select($this->companySelectColumns())->find($fallbackCompany->id),
+            ],
+        ]);
     }
 
     /**

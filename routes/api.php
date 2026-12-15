@@ -40,6 +40,8 @@ Route::middleware('api.token')->group(function () {
     // 2. Master Data & Opsi Visus
     Route::get('/companies', [MasterController::class, 'companies']);
     Route::post('/companies', [MasterController::class, 'storeCompany']);
+    Route::put('/companies/{id}', [MasterController::class, 'updateCompany']);
+    Route::delete('/companies/{id}', [MasterController::class, 'destroyCompany']);
     Route::get('/master/all', [MasterController::class, 'index']);
     Route::post('/master/suppliers', [MasterController::class, 'storeSupplier']);
     Route::put('/master/suppliers/{id}', [MasterController::class, 'updateSupplier']);
