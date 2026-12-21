@@ -242,9 +242,16 @@ class MasterController extends Controller
     /**
      * Mengambil daftar master kategori, satuan, dan supplier.
      */
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $categoriesQuery = Category::withCount('products');
+        $categoriesQuery = Category::withCount([
+            'products' => function ($q) use ($request) {
+                $q->where('is_active', true);
+                if ($request->filled('company_id') && Schema::hasColumn('products', 'company_id')) {
+                    $q->where('company_id', $request->integer('company_id'));
+                }
+            },
+        ]);
         if (Schema::hasColumn('categories', 'parent_id')) {
             $categoriesQuery->with('parent:id,name');
         }
@@ -358,7 +365,7 @@ class MasterController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Kategori baru berhasil ditambahkan.',
-            'data' => $category->loadCount('products'),
+            'data' => $category->loadCount(['products' => fn ($q) => $q->where('is_active', true)]),
         ], 201);
     }
 
@@ -394,7 +401,7 @@ class MasterController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Kategori berhasil diperbarui.',
-            'data' => $category->loadCount('products'),
+            'data' => $category->loadCount(['products' => fn ($q) => $q->where('is_active', true)]),
         ]);
     }
 
