@@ -1,0 +1,53 @@
+name: Deploy Laravel to Hostinger
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Auto-deploy via SSH
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Pull & refresh Laravel on Hostinger
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.HOSTINGER_HOST }}
+          port: ${{ secrets.HOSTINGER_PORT }}
+          username: ${{ secrets.HOSTINGER_USER }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -e
+
+            if [ -d "$HOME/domains/optikmyway.com/laravel_app" ]; then
+              APP_DIR="$HOME/domains/optikmyway.com/laravel_app"
+            elif [ -d "$HOME/domains/lucent-deeppink-beaver-85.hostingersite.com/laravel_app" ]; then
+              APP_DIR="$HOME/domains/lucent-deeppink-beaver-85.hostingersite.com/laravel_app"
+            else
+              echo "Folder laravel_app tidak ditemukan di ~/domains/"
+              exit 1
+            fi
+
+            echo "Deploying in: $APP_DIR"
+            cd "$APP_DIR"
+
+            # Hindari konflik composer.lock hasil penyesuaian PHP 8.3 di server
+            git checkout -- composer.lock 2>/dev/null || true
+
+            # Tarik kode terbaru dari branch master
+            git pull origin master
+
+            # Pastikan permission folder writable aman
+            chmod -R 775 storage bootstrap/cache
+
+            # Bersihkan cache Laravel agar route & config terbaru langsung aktif
+            php artisan config:clear
+            php artisan route:clear
+            php artisan view:clear
+            php artisan cache:clear
+
+            echo "Deploy selesai! optikmyway.com sudah memakai kode terbaru."
