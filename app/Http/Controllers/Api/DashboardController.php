@@ -31,7 +31,7 @@ class DashboardController extends Controller
         $activeCompanyId = ($hasCompanyColumn && $companyId) ? $companyId : null;
 
         $orderQuery = function () use ($activeCompanyId) {
-            $q = Order::query();
+            $q = Order::query()->where('order_status', '!=', 'cancelled');
             if ($activeCompanyId !== null) {
                 $q->where('company_id', $activeCompanyId);
             }
@@ -319,6 +319,7 @@ class DashboardController extends Controller
         }
 
         $query = Order::with($relations)
+            ->where('order_status', '!=', 'cancelled')
             ->whereBetween('order_date', [$start, $end])
             ->orderBy('order_date');
 
