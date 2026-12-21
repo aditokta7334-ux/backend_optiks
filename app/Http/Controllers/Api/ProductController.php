@@ -204,6 +204,7 @@ class ProductController extends Controller
         $validated = $request->validate([
             'category_id' => ['required', 'exists:categories,id'],
             'unit_id' => ['nullable', 'exists:units,id'],
+            'company_id' => ['nullable', 'integer'],
             'sku' => ['nullable', 'string', 'max:50', 'unique:products,sku,' . $product->id],
             'barcode' => ['nullable', 'string', 'max:60'],
             'name' => ['required', 'string', 'max:200'],
@@ -225,6 +226,10 @@ class ProductController extends Controller
         if (! Schema::hasColumn('products', 'lens_sph')) {
             unset($validated['lens_sph'], $validated['lens_cyl'], $validated['lens_add']);
         }
+        $hasCompanyCol = Schema::hasColumn('products', 'company_id');
+        if (! $hasCompanyCol || ! array_key_exists('company_id', $validated) || $validated['company_id'] === null) {
+            unset($validated['company_id']);
+        }
 
         $oldStock = $product->current_stock;
         $product->update($validated);
@@ -245,10 +250,15 @@ class ProductController extends Controller
             }
         }
 
+        $relations = ['category', 'unit'];
+        if ($hasCompanyCol) {
+            $relations[] = 'company';
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'Data produk berhasil diperbarui.',
-            'data' => $product->load(['category', 'unit']),
+            'data' => $product->load($relations),
         ]);
     }
 
